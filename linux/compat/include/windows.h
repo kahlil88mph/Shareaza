@@ -369,6 +369,16 @@ void LeaveCriticalSection(LPCRITICAL_SECTION cs);
 
 DWORD GetCurrentThreadId();
 DWORD GetCurrentProcessId();
+// $TMPDIR, or /tmp, with a trailing slash. The length without the NUL, or
+// the size needed with it when nBuffer is too small.
+DWORD GetTempPathW(DWORD nBuffer, LPWSTR pszBuffer);
+// C11 Annex K, as the MSVC runtime has it: the value of an environment
+// variable into a buffer, *pnLength its size with the NUL (0 if not set).
+int getenv_s(size_t* pnLength, char* pszBuffer, size_t nBuffer, const char* pszName);
+template< size_t N > int getenv_s(size_t* pnLength, char (&szBuffer)[ N ], const char* pszName)
+{
+	return getenv_s( pnLength, szBuffer, N, pszName );
+}
 
 inline LONG InterlockedIncrement(LONG volatile* p) { return __atomic_add_fetch( p, 1, __ATOMIC_SEQ_CST ); }
 inline LONG InterlockedDecrement(LONG volatile* p) { return __atomic_sub_fetch( p, 1, __ATOMIC_SEQ_CST ); }

@@ -1213,3 +1213,14 @@ BOOL CFileFind::IsDots() const
 {
 	return IsDirectory() && ( wcscmp( m_oFound.cFileName, L"." ) == 0 || wcscmp( m_oFound.cFileName, L".." ) == 0 );
 }
+
+HANDLE CreateFileA(LPCSTR pszFileName, DWORD dwAccess, DWORD dwShareMode, LPSECURITY_ATTRIBUTES pSecurity,
+	DWORD dwDisposition, DWORD dwFlags, HANDLE hTemplate)
+{
+	if ( ! pszFileName ) { SetLastError( ERROR_INVALID_PARAMETER ); return INVALID_HANDLE_VALUE; }
+	const int n = MultiByteToWideChar( CP_UTF8, 0, pszFileName, -1, NULL, 0 );
+	std::wstring sName( n > 0 ? n : 1, L'\0' );
+	if ( n > 0 )
+		MultiByteToWideChar( CP_UTF8, 0, pszFileName, -1, &sName[ 0 ], n );
+	return CreateFileW( sName.c_str(), dwAccess, dwShareMode, pSecurity, dwDisposition, dwFlags, hTemplate );
+}

@@ -7,8 +7,8 @@
 // PCCERT_CONTEXT, and certificate problems are the Windows error codes. This
 // header gives Linux the same names, so that code compiles unchanged and the
 // code that maps a status to a certificate problem (ProblemFromStatus) is
-// shared. Linux has no TLS implementation yet (see TlsLinux.cpp): sessions
-// fail to start and there are never certificates.
+// shared. TlsLinux.cpp implements them over OpenSSL and maps its errors to
+// these codes.
 //
 // This file is part of the Linux port of SHAREAZA and is GPL v2 or later.
 //
@@ -22,7 +22,8 @@
 typedef LONG SECURITY_STATUS;
 typedef WCHAR SEC_WCHAR;
 
-// A peer certificate. Opaque until the TLS port gives it a body.
+// A peer certificate and the chain the server sent (OpenSSL objects,
+// reference counted; defined in TlsLinux.cpp).
 struct CTlsCertificate;
 typedef const CTlsCertificate* PCCERT_CONTEXT;
 PCCERT_CONTEXT CertDuplicateCertificateContext(PCCERT_CONTEXT pCert);
@@ -30,8 +31,17 @@ BOOL CertFreeCertificateContext(PCCERT_CONTEXT pCert);
 
 // Session status codes (winerror.h)
 #define SEC_E_OK                       ((SECURITY_STATUS)0x00000000L)
+#define SEC_E_INVALID_HANDLE           ((SECURITY_STATUS)0x80090301L)
 #define SEC_E_UNSUPPORTED_FUNCTION     ((SECURITY_STATUS)0x80090302L)
 #define SEC_E_INTERNAL_ERROR           ((SECURITY_STATUS)0x80090304L)
+#define SEC_E_NO_CREDENTIALS           ((SECURITY_STATUS)0x8009030EL)
+#define SEC_E_INCOMPLETE_MESSAGE       ((SECURITY_STATUS)0x80090318L)
+#define SEC_E_ILLEGAL_MESSAGE          ((SECURITY_STATUS)0x80090326L)
+#define SEC_E_DECRYPT_FAILURE          ((SECURITY_STATUS)0x80090330L)
+#define SEC_E_ALGORITHM_MISMATCH       ((SECURITY_STATUS)0x80090331L)
+#define SEC_E_INVALID_PARAMETER        ((SECURITY_STATUS)0x8009035DL)
+#define SEC_I_CONTINUE_NEEDED          ((SECURITY_STATUS)0x00090312L)
+#define SEC_I_CONTEXT_EXPIRED          ((SECURITY_STATUS)0x00090317L)
 #define SEC_E_WRONG_PRINCIPAL          ((SECURITY_STATUS)0x80090322L)
 #define SEC_E_UNTRUSTED_ROOT           ((SECURITY_STATUS)0x80090325L)
 #define SEC_E_CERT_UNKNOWN             ((SECURITY_STATUS)0x80090327L)

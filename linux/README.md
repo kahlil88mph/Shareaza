@@ -21,8 +21,8 @@ lookup), and the engine relies on that in hundreds of places. Clang's
 `-fdelayed-template-parsing -fms-extensions` behaves the same way, and GCC
 has no equivalent.
 
-Also needed: zlib, bzip2, libcurl, SQLite 3, libidn2 (with pkg-config) and
-the Boost headers. `rhash`, if installed, is used to cross-check the hashes.
+Also needed: zlib, bzip2, libcurl, SQLite 3, OpenSSL 3.2 or later, libidn2
+(with pkg-config) and the Boost headers. `rhash`, if installed, is used to cross-check the hashes.
 
 The build makes `shareaza-daemon`, the engine without windows. It runs until
 Ctrl+C, SIGTERM or SIGHUP, then saves and stops:
@@ -35,6 +35,12 @@ SHAREAZA_DATA_DIR=$PWD build-linux/shareaza-daemon --connect   # and connect now
 It connects at start when `Connection.AutoConnect` is set (the default), except on
 the first run, as on Windows. Settings are in `$XDG_CONFIG_HOME/shareaza/Shareaza.ini`,
 and the engine's files in `$XDG_DATA_HOME/Shareaza`.
+
+TLS against local servers (Python 3 and the `openssl` command; loopback only):
+
+```bash
+linux/tools/tls-local-test.sh
+```
 
 ## What builds and passes
 
@@ -51,6 +57,7 @@ and the engine's files in `$XDG_DATA_HOME/Shareaza`.
 | Strings and file types | `Strings.cpp`, `engine/ShellIcons.cpp` | `test-strings`: IPv4/IPv6 address strings in Windows format, URL and UTF-8 helpers, lower-casing beyond ASCII, MIME types, list column sorting (addresses, sizes, counts, text) |
 | Sockets | `compat/src/winsock.cpp` | `test-winsock`, over loopback: `WSAEventSelect` events (connect, accept, read, write, close, refused, reset), connecting before selecting, `WSAAccept` conditions, UDP, a reused descriptor, one-byte socket options, the asynchronous resolver and cancelling it |
 | Searches, host browsing, private chat | `engine/SearchSessions.cpp`, `engine/BrowseSessions.cpp`, `engine/PrivateChats.cpp`, with `MatchObjects`, `QuerySearch`, `ManagedSearch`, `HostBrowser`, `ChatSession` | `test-sessions`, offline, against the whole engine: hits reach the right search, stop and "search more", the web remote's stop command, `Searches.dat` saved and loaded back, a browse taking files only while browsing, a chat's lines (by index) and user list |
+| TLS | `engine/TlsLinux.cpp` (OpenSSL), with the shared `TlsVerify.cpp` | `tls-test`: Windows' own TlsTest suite, its offline tests in ctest and its local-server tests (`tools/tls-local-test.sh`: large bodies over IPv6, one-byte dribbles, abrupt close, close_notify, records split on send, a client certificate request, refusing before Accept, TLS 1.2 renegotiation refused, TLS 1.3 KeyUpdate). `test-tls`: a client against an OpenSSL server in memory, with a test authority as the only root: valid, expired, not yet valid, wrong name, untrusted, missing intermediate, IP addresses, wildcards, a weak key, a tampered record, garbage, an input flood, and the same verdict from a Validating handshake and `VerifyServerCertificate` |
 | The whole engine | every `shareaza/*.cpp` except the Windows-only files in `engine/windows-only.txt`, and `engine/*.cpp` | Links with no missing symbols. `shareaza-daemon` starts, runs and stops cleanly, and a second start reads back what the first saved |
 
 All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
@@ -80,7 +87,8 @@ All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
 - `engine/ShareazaHostFiles.cpp`, `engine/ShareazaHostMessages.cpp`: the file helpers from `Shareaza.cpp` (`OnRename`, `DeleteFileEx` with the freedesktop Trash, delayed deletes) and `PostMainWndMessage`.
 - `engine/ShareazaHostRun.cpp`: starting, running and stopping the engine (the engine's part of `InitInstance`, the main window's timer and `ExitInstance`).
 - `engine/HttpRequestCurl.cpp`: `CHttpRequest`'s transfer over libcurl.
-- `engine/TlsPlatform.h`, `engine/TlsLinux.cpp`: the TLS names without Schannel, and a TLS stand-in (see Decisions).
+- `engine/TlsPlatform.h`, `engine/TlsLinux.cpp`: the TLS names without Schannel, and `CTlsClient` and the certificate checks over OpenSSL (see Decisions).
+- `tools/tls-local-test.sh`: TlsTest against the local servers in `TlsTest/`.
 - `engine/RegExpLinux.cpp`, `engine/FileExecutorLinux.cpp`: the RegExp library, and what Linux does in place of opening files and virus scans.
 - `engine/windows-only.txt`: the engine files the Linux build leaves out, read by CMake and `syntax-check.py`.
 - `daemon/main.cpp`: `shareaza-daemon`.
@@ -109,7 +117,11 @@ All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
 - **Sockets:** the engine's network threads sleep on a wakeup event and poll their sockets; Winsock sets the event when a selected socket has news (`WSAEventSelect`) and records what happened for `WSAEnumNetworkEvents`. One watcher thread does this with edge-triggered epoll: a new connection, data, room to write, a finished connect (with its error) and a hang-up become `FD_ACCEPT`, `FD_READ`, `FD_WRITE`, `FD_CONNECT` and `FD_CLOSE`. A connect started before its socket is selected still reports `FD_CONNECT`, and a closed descriptor's events never reach the socket that reuses its number. `WSAAccept` accepts, then asks the condition; a rejected caller is reset. `send` never raises SIGPIPE.
 - **Name resolution:** `WSAAsyncGetHostByName` resolves on a worker thread and writes a `HOSTENT` into the caller's buffer, then "posts" `WM_WINSOCK`. `CNetwork` takes those messages itself on Linux. A cancelled request never touches the buffer again.
 - **HTTP:** `CHttpRequest` (discovery services, trackers, web caches) uses libcurl in place of WinINet, keeping WinINet's behaviour where the engine depends on it: redirects followed, no caching, raw (not decoded) bodies, the content-length limit.
-- **TLS:** there is no TLS yet. `CTlsClient` has the same interface and refuses every session, so an `https` download source fails with a TLS error and other sources carry on. The certificate policy, the trust store and host-name checks are shared with Windows, and the Windows status codes are kept so the OpenSSL port can map onto them.
+- **TLS:** `CTlsClient` runs one OpenSSL session over two memory BIOs, so its owner still moves every byte, as with Schannel. Every failure is reported as the Windows status code Schannel would give (`SEC_E_CERT_EXPIRED`, `SEC_E_WRONG_PRINCIPAL`, `SEC_E_UNTRUSTED_ROOT`...), so the certificate policy, the trust store, the prompts and the log messages are shared with Windows unchanged. Differences from Schannel:
+  - The trusted roots are OpenSSL's default paths (the system CA bundle, or `SSL_CERT_FILE`/`SSL_CERT_DIR`).
+  - Revocation is not checked: no CRL or OCSP fetches. Schannel's check fails soft, so the only case lost is a certificate its issuer revoked.
+  - The protocol versions and ciphers are OpenSSL's defaults and the system crypto policy. Weak keys and digests are refused at OpenSSL's security level, as Windows' weak-crypto policy does.
+  - A TLS 1.2 renegotiation request fails the session as on Windows, but OpenSSL first sends a `no_renegotiation` warning.
 - **Windows services left out:** Windows Firewall checks, the Windows UPnP services (the bundled miniupnpc, tier 0, is used), AMSI virus scans (a new file counts as clean), Shell property and EXE/MSI version metadata, and the update checker (it offers Windows installers). Opening a file (`CFileExecutor`) is the interface's job; the engine opens nothing itself.
 - **Libraries:** miniupnpc is built from the bundled 2.3.3 sources, as on Windows. SQLite comes from the system: the bundled copy is 3.20.1 (2017).
 - **Folders:** the read-only data (`Schemas`, `Data`, `Remote`) is in `$SHAREAZA_DATA_DIR`, else next to the program. The engine's own files are in `$XDG_DATA_HOME/Shareaza`, next to the incomplete downloads.
@@ -131,8 +143,7 @@ All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
 
 All 151 engine files compile and the engine links. What is left:
 
-1. **TLS:** move `CTlsClient` and the certificate checks (`VerifyServerCertificate`, `CertFingerprintSha256`) to OpenSSL, mapping its verification errors onto the Windows status codes.
-2. **Resources:** the string table and embedded HTML from `Shareaza.rc`. `LoadString` returns nothing yet, so log messages built from string IDs show only their number, and the web remote's pages are missing.
-3. **On the network:** run the daemon against the real networks and drive it from Shareaza-Qt through the web remote. So far the network layer is tested over loopback only.
-4. **Metadata plugins (COM):** to be replaced by native libraries later. Until then, the built-in extractors still run, and nothing decodes images (no thumbnails or previews).
-5. **Smaller gaps:** GeoIP country lookups, opening files from the web remote, and a Linux update check.
+1. **Resources:** the string table and embedded HTML from `Shareaza.rc`. `LoadString` returns nothing yet, so log messages built from string IDs show only their number, and the web remote's pages are missing.
+2. **On the network:** run the daemon against the real networks and drive it from Shareaza-Qt through the web remote. So far the network layer is tested over loopback only.
+3. **Metadata plugins (COM):** to be replaced by native libraries later. Until then, the built-in extractors still run, and nothing decodes images (no thumbnails or previews).
+4. **Smaller gaps:** GeoIP country lookups, opening files from the web remote, and a Linux update check.

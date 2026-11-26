@@ -27,6 +27,9 @@
 // winsock2.h must come before windows.h, which TlsClient.h includes.
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#ifndef _WIN32
+#include <tchar.h>		// sprintf_s, swprintf_s (the Linux port's compat layer)
+#endif
 
 #include "../shareaza/TlsClient.h"
 

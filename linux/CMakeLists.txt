@@ -67,6 +67,7 @@ target_compile_definitions(miniupnpc PUBLIC MINIUPNP_STATICLIB PRIVATE _DEFAULT_
 find_package(ZLIB REQUIRED)
 find_package(BZip2 REQUIRED)
 find_package(CURL REQUIRED)
+find_package(OpenSSL 3.2 REQUIRED)
 pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
 
 # The files the Linux build leaves out are listed in engine/windows-only.txt
@@ -115,7 +116,7 @@ target_compile_options(shareaza-engine PUBLIC -fdelayed-template-parsing -fms-ex
 	-Wno-invalid-offsetof	# MFC's interface maps use offsetof on non-standard-layout classes, as on Windows
 	-fno-operator-names)	# and, or, xor are names, as for MSVC (dht.c has a variable named xor)
 target_link_libraries(shareaza-engine PUBLIC hashlib shareaza-compat miniupnpc ZLIB::ZLIB BZip2::BZip2
-	CURL::libcurl PkgConfig::SQLITE3)
+	CURL::libcurl PkgConfig::SQLITE3 OpenSSL::SSL OpenSSL::Crypto)
 
 # --- the engine as a program ---------------------------------------------
 add_executable(shareaza-daemon daemon/main.cpp)
@@ -161,6 +162,20 @@ target_link_libraries(test-sessions PRIVATE shareaza-engine)
 target_include_directories(test-sessions PRIVATE engine)
 add_test(NAME sessions COMMAND test-sessions)
 set_tests_properties(sessions PROPERTIES ENVIRONMENT "SHAREAZA_DATA_DIR=${SHAREAZA_SRC}")
+
+# TlsTest, the TLS suite Windows runs against Schannel, against the OpenSSL
+# port: CTlsClient and TlsVerify alone, without the engine. ctest runs the
+# offline tests; tools/tls-local-test.sh runs the ones against local servers.
+add_executable(tls-test ${SHAREAZA_SRC}/TlsTest/TlsTest.cpp ${SHAREAZA_SRC}/TlsTest/TlsTestMain.cpp
+	${SHAREAZA_SRC}/shareaza/TlsVerify.cpp engine/TlsLinux.cpp)
+target_include_directories(tls-test PRIVATE ${SHAREAZA_SRC}/shareaza)
+target_link_libraries(tls-test PRIVATE shareaza-compat OpenSSL::SSL OpenSSL::Crypto)
+add_test(NAME tls COMMAND tls-test --offline)
+
+add_executable(test-tls tests/test_tls.cpp ${SHAREAZA_SRC}/shareaza/TlsVerify.cpp engine/TlsLinux.cpp)
+target_include_directories(test-tls PRIVATE ${SHAREAZA_SRC}/shareaza)
+target_link_libraries(test-tls PRIVATE shareaza-compat OpenSSL::SSL OpenSSL::Crypto)
+add_test(NAME tls-verify COMMAND test-tls)
 
 add_executable(test-hashlib tests/test_hashlib.cpp)
 target_link_libraries(test-hashlib PRIVATE hashlib)

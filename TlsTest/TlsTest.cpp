@@ -940,6 +940,7 @@ TLS_TEST_NETWORK(NetVerifyMatchesSchannel)
 	CHECK( bAllMatch );
 }
 
+#ifdef _WIN32
 // The fingerprint is the SHA-256 hash Windows records for the certificate.
 TLS_TEST_NETWORK(NetFingerprintMatchesCertProperty)
 {
@@ -957,6 +958,7 @@ TLS_TEST_NETWORK(NetFingerprintMatchesCertProperty)
 		swprintf_s( szHex + i * 2, 3, L"%02X", pHash[ i ] );
 	CHECK( CertFingerprintSha256( c.PeerCertificate() ) == szHex );
 }
+#endif // _WIN32 (Linux has no certificate properties to compare with)
 
 TLS_TEST_NETWORK(LocalVerifySelfSigned)
 {

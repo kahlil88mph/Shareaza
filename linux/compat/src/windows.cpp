@@ -235,6 +235,43 @@ void LeaveCriticalSection(LPCRITICAL_SECTION cs)
 DWORD GetCurrentThreadId() { return (DWORD)syscall( SYS_gettid ); }
 DWORD GetCurrentProcessId() { return (DWORD)getpid(); }
 
+DWORD GetTempPathW(DWORD nBuffer, LPWSTR pszBuffer)
+{
+	const char* pszDir = getenv( "TMPDIR" );
+	std::string sDir = ( pszDir && *pszDir ) ? pszDir : "/tmp";
+	if ( sDir.back() != '/' )
+		sDir += '/';
+	std::wstring sWide;	// the directory is UTF-8
+	const int n = MultiByteToWideChar( CP_UTF8, 0, sDir.c_str(), (int)sDir.size(), NULL, 0 );
+	sWide.resize( n > 0 ? n : 0 );
+	if ( n > 0 )
+		MultiByteToWideChar( CP_UTF8, 0, sDir.c_str(), (int)sDir.size(), &sWide[ 0 ], n );
+	if ( nBuffer <= sWide.size() || ! pszBuffer )
+		return (DWORD)sWide.size() + 1;
+	wmemcpy( pszBuffer, sWide.c_str(), sWide.size() + 1 );
+	return (DWORD)sWide.size();
+}
+
+int getenv_s(size_t* pnLength, char* pszBuffer, size_t nBuffer, const char* pszName)
+{
+	if ( ! pnLength || ! pszName || ( ! pszBuffer && nBuffer ) )
+		return EINVAL;
+	*pnLength = 0;
+	if ( pszBuffer && nBuffer )
+		*pszBuffer = 0;
+	const char* pszValue = getenv( pszName );
+	if ( ! pszValue )
+		return 0;
+	const size_t nValue = strlen( pszValue ) + 1;
+	*pnLength = nValue;
+	if ( ! pszBuffer )
+		return 0;
+	if ( nValue > nBuffer )
+		return ERANGE;
+	memcpy( pszBuffer, pszValue, nValue );
+	return 0;
+}
+
 // ---------------------------------------------------------------------------
 // Character conversion
 

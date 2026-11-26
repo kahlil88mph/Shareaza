@@ -23,6 +23,7 @@
 //
 //   TlsTest --offline		tests that need no network
 //   TlsTest --network		tests against public endpoints, each tried up to 3 times
+//   TlsTest --local		only the network tests against the local servers (Local*)
 //
 // Prints PASS name, FAIL name: <expr> or UNREACHABLE name for each test.
 // Exits 0 if all pass, 1 on any failure, 2 if the only problems were
@@ -115,7 +116,11 @@ namespace
 				nError = WSAGetLastError();
 				continue;
 			}
+#ifdef _WIN32
 			const DWORD nTimeout = SOCKET_TIMEOUT_MS;
+#else
+			const timeval nTimeout = { SOCKET_TIMEOUT_MS / 1000, ( SOCKET_TIMEOUT_MS % 1000 ) * 1000 };
+#endif
 			setsockopt( hSocket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast< const char* >( &nTimeout ), static_cast< int >( sizeof( nTimeout ) ) );
 			setsockopt( hSocket, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast< const char* >( &nTimeout ), static_cast< int >( sizeof( nTimeout ) ) );
 			if ( connect( hSocket, pAddr->ai_addr, static_cast< int >( pAddr->ai_addrlen ) ) == 0 )
@@ -417,19 +422,21 @@ int main(int argc, char* argv[])
 {
 	setvbuf( stdout, NULL, _IONBF, 0 );
 
-	bool bOffline = false, bNetwork = false, bUsage = argc < 2;
+	bool bOffline = false, bNetwork = false, bLocal = false, bUsage = argc < 2;
 	for ( int nArg = 1 ; nArg < argc ; ++nArg )
 	{
 		if ( strcmp( argv[ nArg ], "--offline" ) == 0 )
 			bOffline = true;
 		else if ( strcmp( argv[ nArg ], "--network" ) == 0 )
 			bNetwork = true;
+		else if ( strcmp( argv[ nArg ], "--local" ) == 0 )
+			bNetwork = bLocal = true;
 		else
 			bUsage = true;
 	}
 	if ( bUsage )
 	{
-		printf( "usage: TlsTest --offline | --network\n" );
+		printf( "usage: TlsTest --offline | --network | --local\n" );
 		return 1;
 	}
 
@@ -444,6 +451,8 @@ int main(int argc, char* argv[])
 	for ( const TlsTestCase* pTest = g_pFirst ; pTest ; pTest = pTest->pNext )
 	{
 		if ( pTest->bNetwork ? ! bNetwork : ! bOffline )
+			continue;
+		if ( bLocal && pTest->bNetwork && strncmp( pTest->pszName, "Local", 5 ) != 0 )
 			continue;
 		switch ( Run( *pTest ) )
 		{

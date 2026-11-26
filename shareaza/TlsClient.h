@@ -36,6 +36,8 @@
 #include <schannel.h>
 #else
 #include "../linux/engine/TlsPlatform.h"	// the same names without Schannel
+struct ssl_st;
+struct bio_st;
 #endif // _WIN32
 
 #include <string>
@@ -163,6 +165,11 @@ private:
 #ifdef _WIN32
 	CredHandle				m_hCred;
 	CtxtHandle				m_hContext;
+#else
+	ssl_st*					m_pSsl;			// the OpenSSL session (linux/engine/TlsLinux.cpp)
+	bio_st*					m_pIn;			// received bytes OpenSSL has not consumed
+	bio_st*					m_pOut;			// records OpenSSL produced, not yet appended to oSend
+	bool					m_bRenegotiation;	// a TLS 1.2 server asked to renegotiate
 #endif // _WIN32
 	std::vector<BYTE>		m_oIn;			// received bytes not yet consumed by Schannel
 	PCCERT_CONTEXT			m_pPeerCert;
@@ -187,6 +194,11 @@ private:
 	// NeedMore once only a partial record (or nothing) is left.
 	TlsResult	DecryptBuffered(std::vector<BYTE>& oPlain, std::vector<BYTE>& oSend);
 	SEC_WCHAR*	TargetName() const;
+#else
+	void		TakeOutput(std::vector<BYTE>& oSend);
+	SECURITY_STATUS	FailureStatus(int nError) const;
+	TlsResult	DecryptBuffered(std::vector<BYTE>& oPlain, std::vector<BYTE>& oSend);
+	static void	OnMessage(int nWrite, int nVersion, int nContentType, const void* pBuf, size_t nLen, ssl_st* pSsl, void* pArg);
 #endif // _WIN32
 
 	CTlsClient(const CTlsClient&) = delete;
