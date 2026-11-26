@@ -159,7 +159,7 @@ namespace Hashes
 			template<typename OCP>
 			ExtendedValidation(const ExtendedValidation< OCP >& rhs)
 				: BasicValidation< CheckingPolicy >( rhs )
-				, m_trusted( isValid() && rhs.trusted() )
+				, m_trusted( this->isValid() && rhs.trusted() )
 			{}
 
 			template<template<typename> class OVP, typename OCP>
@@ -175,7 +175,7 @@ namespace Hashes
 			{
 				static_cast< BasicValidation& >( *this )
 					= static_cast< const BasicValidation< OCP >& >( rhs );
-				m_trusted = isValid() && rhs.trusted();
+				m_trusted = this->isValid() && rhs.trusted();
 				return *this;
 			}
 
@@ -200,7 +200,7 @@ namespace Hashes
 			//!        Returns the valid state of the hash.
 			bool signalTrusted()
 			{
-				if ( ! isValid() )
+				if ( ! this->isValid() )
 					return false;
 				m_trusted = true;
 				return true;

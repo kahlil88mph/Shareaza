@@ -12,11 +12,6 @@
 #include <string>
 #include <vector>
 
-// The protocol handlers live in the half of G2Packet.cpp that needs the
-// network layer; the packet vtable still refers to them.
-BOOL CG2Packet::OnPacket(const SOCKADDR_IN*) { return FALSE; }
-BOOL CG2Packet::OnPacket(const SOCKADDR_IN6*) { return FALSE; }
-
 static int g_nFailed = 0, g_nPassed = 0;
 
 static std::string Hex(const BYTE* p, size_t n)

@@ -115,7 +115,7 @@ CString CDCClient::GetUserAgent()
 		}
 	}
 
-	return m_sUserAgent.IsEmpty() ? protocolNames[ m_nProtocol ] : m_sUserAgent;
+	return m_sUserAgent.IsEmpty() ? CString( protocolNames[ m_nProtocol ] ) : m_sUserAgent;
 }
 
 void CDCClient::Merge(CDCClient* pClient)

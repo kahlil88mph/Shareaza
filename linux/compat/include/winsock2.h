@@ -29,6 +29,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/ip.h>
+#include <type_traits>
 
 typedef unsigned char  u_char;
 typedef unsigned short u_short;
@@ -87,7 +88,6 @@ typedef int* LPINT;
 #define INVALID_SOCKET (-1)
 #define SOCKET_ERROR   (-1)
 
-inline int closesocket(SOCKET s) { return close( s ); }
 inline int ioctlsocket(SOCKET s, long cmd, u_long_win* argp)
 {
 	if ( cmd == (long)0x8004667E )	// FIONBIO
@@ -114,7 +114,13 @@ void WSASetLastError(int nError);
 #define WSAEHOSTUNREACH EHOSTUNREACH
 #define WSAENETUNREACH  ENETUNREACH
 #define WSAEINTR        EINTR
+#define WSAENOTSOCK     ENOTSOCK
+#define WSAEINVAL       EINVAL
+#define WSAEFAULT       EFAULT
+#define WSAESHUTDOWN    ESHUTDOWN
+#define WSAECONNABORTED ECONNABORTED
 
+#undef IN6ADDR_ANY_INIT
 #define IN6ADDR_ANY_INIT { { { 0 } } }
 inline bool IN6_ADDR_EQUAL(const IN6_ADDR* a, const IN6_ADDR* b) { return memcmp( a, b, sizeof( IN6_ADDR ) ) == 0; }
 inline void IN6_SET_ADDR_UNSPECIFIED(IN6_ADDR* a) { memset( a, 0, sizeof( *a ) ); }
@@ -208,3 +214,146 @@ inline const IN6_ADDR& compat_in6addr_any() { static const IN6_ADDR a = {}; retu
 inline const IN6_ADDR& compat_in6addr_loopback() { static const IN6_ADDR a = { { { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,1 } } }; return a; }
 #define in6addr_any compat_in6addr_any()
 #define in6addr_loopback compat_in6addr_loopback()
+
+// ---------------------------------------------------------------------------
+// Socket calls with Windows signatures. Winsock passes lengths as int*, and
+// its options are often a single byte ("\x01", 1) where Linux wants an int.
+// send/sendto never raise SIGPIPE: Winsock reports a broken pipe as an error.
+
+#define SD_RECEIVE SHUT_RD
+#define SD_SEND    SHUT_WR
+#define SD_BOTH    SHUT_RDWR
+typedef struct linger LINGER, *PLINGER, *LPLINGER;
+
+// Linux binds exclusively unless SO_REUSEADDR is set, so this option is
+// accepted and ignored.
+#define SO_EXCLUSIVEADDRUSE ((int)(~SO_REUSEADDR))
+
+struct compat_ip_mreq { IN_ADDR imr_multiaddr; IN_ADDR imr_interface; };
+#define ip_mreq compat_ip_mreq
+typedef struct compat_ip_mreq IP_MREQ;
+
+int compat_setsockopt(SOCKET s, int nLevel, int nName, const void* pValue, int nLength);
+#define setsockopt compat_setsockopt
+
+inline int getsockname(SOCKET s, SOCKADDR* pAddress, int* pnLength)
+{
+	socklen_t n = (socklen_t)*pnLength;
+	const int r = ::getsockname( s, pAddress, &n );
+	*pnLength = (int)n;
+	return r;
+}
+inline int getpeername(SOCKET s, SOCKADDR* pAddress, int* pnLength)
+{
+	socklen_t n = (socklen_t)*pnLength;
+	const int r = ::getpeername( s, pAddress, &n );
+	*pnLength = (int)n;
+	return r;
+}
+inline int recvfrom(SOCKET s, char* pBuffer, int nLength, int nFlags, SOCKADDR* pFrom, int* pnFromLength)
+{
+	socklen_t n = pnFromLength ? (socklen_t)*pnFromLength : 0;
+	const ssize_t r = ::recvfrom( s, (void*)pBuffer, (size_t)nLength, nFlags, pFrom, pnFromLength ? &n : NULL );
+	if ( pnFromLength ) *pnFromLength = (int)n;
+	return (int)r;
+}
+// Templates on the length, so a char buffer with an int or size_t length
+// picks these over glibc's (const void*, size_t) versions.
+template < typename N, typename = typename std::enable_if< std::is_integral< N >::value >::type >
+inline int send(SOCKET s, const char* pBuffer, N nLength, int nFlags)
+{
+	return (int)::send( s, (const void*)pBuffer, (size_t)nLength, nFlags | MSG_NOSIGNAL );
+}
+template < typename N, typename = typename std::enable_if< std::is_integral< N >::value >::type >
+inline int sendto(SOCKET s, const char* pBuffer, N nLength, int nFlags, const SOCKADDR* pTo, int nToLength)
+{
+	return (int)::sendto( s, (const void*)pBuffer, (size_t)nLength, nFlags | MSG_NOSIGNAL, pTo, (socklen_t)nToLength );
+}
+
+typedef struct WSAData
+{
+	WORD wVersion;
+	WORD wHighVersion;
+	char szDescription[ 257 ];
+	char szSystemStatus[ 129 ];
+	unsigned short iMaxSockets;
+	unsigned short iMaxUdpDg;
+	char* lpVendorInfo;
+} WSADATA, *LPWSADATA;
+int WSAStartup(WORD wVersionRequested, LPWSADATA lpWSAData);	// reports the version asked for
+int WSACleanup();
+
+// ---------------------------------------------------------------------------
+// WSAEventSelect: the engine's threads sleep on a wakeup event and Winsock
+// signals it when a socket it watches has news. Here a watcher thread
+// (epoll, edge-triggered) does the same: it records which FD_* events
+// happened and sets the event. WSAEnumNetworkEvents hands them over and
+// clears them. As on Windows, selecting events makes the socket non-blocking.
+// See compat/src/winsock.cpp.
+
+#define FD_READ_BIT      0
+#define FD_READ          ( 1 << FD_READ_BIT )
+#define FD_WRITE_BIT     1
+#define FD_WRITE         ( 1 << FD_WRITE_BIT )
+#define FD_OOB_BIT       2
+#define FD_OOB           ( 1 << FD_OOB_BIT )
+#define FD_ACCEPT_BIT    3
+#define FD_ACCEPT        ( 1 << FD_ACCEPT_BIT )
+#define FD_CONNECT_BIT   4
+#define FD_CONNECT       ( 1 << FD_CONNECT_BIT )
+#define FD_CLOSE_BIT     5
+#define FD_CLOSE         ( 1 << FD_CLOSE_BIT )
+#define FD_MAX_EVENTS    10
+#define FD_ALL_EVENTS    ( ( 1 << FD_MAX_EVENTS ) - 1 )
+
+typedef HANDLE WSAEVENT;
+#define WSA_INVALID_EVENT ((WSAEVENT)NULL)
+typedef struct _WSANETWORKEVENTS
+{
+	long lNetworkEvents;
+	int  iErrorCode[ FD_MAX_EVENTS ];
+} WSANETWORKEVENTS, *LPWSANETWORKEVENTS;
+
+int WSAEventSelect(SOCKET s, WSAEVENT hEventObject, long lNetworkEvents);
+int WSAEnumNetworkEvents(SOCKET s, WSAEVENT hEventObject, LPWSANETWORKEVENTS lpNetworkEvents);
+
+// A non-blocking connect reports WSAEWOULDBLOCK (Linux: EINPROGRESS), and
+// FD_CONNECT follows with its result.
+int WSAConnect(SOCKET s, const SOCKADDR* pName, int nNameLength, LPWSABUF, LPWSABUF, LPQOS, LPQOS);
+
+// Accept one pending connection and ask lpfnCondition about the caller
+// (lpCallerId holds its address). A rejected connection is reset; the call
+// then fails with WSAECONNREFUSED. The new socket is non-blocking.
+SOCKET WSAAccept(SOCKET s, SOCKADDR* pAddress, int* pnLength, LPCONDITIONPROC lpfnCondition, DWORD_PTR dwCallbackData);
+
+// Forget the socket's selected events before closing it.
+int compat_closesocket(SOCKET s);
+#define closesocket compat_closesocket
+
+// ---------------------------------------------------------------------------
+// WSAAsyncGetHostByName: resolve a name on a worker thread, write a HOSTENT
+// (IPv4 addresses) into the caller's buffer, then "post" wMsg to hWnd with
+// the request handle as WPARAM and WSAMAKEASYNCREPLY( size, error ) as LPARAM.
+// There are no windows: the message goes to the sink set with
+// compat::SetAsyncMessageSink, on the worker thread. A cancelled request
+// never touches the buffer again and posts nothing.
+
+#define WSAMAKEASYNCREPLY(buflen, error) ((LPARAM)MAKELONG( buflen, error ))
+#define WSAGETASYNCBUFLEN(lParam) LOWORD( lParam )
+#define WSAGETASYNCERROR(lParam) HIWORD( lParam )
+#define WSAHOST_NOT_FOUND 11001
+#define WSATRY_AGAIN      11002
+#define WSANO_RECOVERY    11003
+#define WSANO_DATA        11004
+#define WSAENOBUFS        ENOBUFS
+
+HANDLE WSAAsyncGetHostByName(HWND hWnd, u_int wMsg, const char* pszName, char* pBuffer, int nBufferLength);
+int WSACancelAsyncRequest(HANDLE hAsyncTaskHandle);
+
+#include <functional>
+namespace compat {
+	void SetAsyncMessageSink(std::function< void(HWND, UINT, WPARAM, LPARAM) > fnSink);
+	// Lay out a HOSTENT for pszName with these IPv4 addresses (network order)
+	// in pBuffer; false if it does not fit. For the resolver and its tests.
+	bool BuildHostEnt(const char* pszName, const uint32_t* pAddresses, size_t nAddresses, char* pBuffer, size_t nBufferLength);
+}

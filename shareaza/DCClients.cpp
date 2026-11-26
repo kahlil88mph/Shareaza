@@ -119,7 +119,7 @@ void CDCClients::OnRun()
 
 CString CDCClients::CreateNick(LPCTSTR szNick)
 {
-	CString sNick = ( szNick && *szNick )? szNick : MyProfile.GetNick();
+	CString sNick = ( szNick && *szNick )? CString( szNick ) : MyProfile.GetNick();
 
 	// Replace bad symbols
 	sNick.Replace( _T(' '), _T('_') );

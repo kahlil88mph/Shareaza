@@ -26,7 +26,9 @@
 #include "Downloads.h"
 #include "DownloadSource.h"
 #include "DownloadTransfer.h"
+#ifdef _WIN32
 #include "FragmentBar.h"
+#endif
 #include "FragmentedFile.h"
 #include "Network.h"
 #include "Buffer.h"
@@ -69,6 +71,7 @@ CDownloadTransfer::~CDownloadTransfer()
 	ASSERT( m_pSource == NULL );
 }
 
+#ifdef _WIN32	// the transfer bar in the download list
 void CDownloadTransfer::DrawStateBar(CDC* pDC, CRect* prcBar, COLORREF crFill, bool bTop) const
 {
 	CFragmentBar::DrawStateBar( pDC, prcBar, m_pDownload->m_nSize, m_nOffset, m_nLength, crFill, bTop );
@@ -102,6 +105,7 @@ void CDownloadTransfer::DrawStateBar(CDC* pDC, CRect* prcBar, COLORREF crFill, b
 		}
 	}
 }
+#endif // _WIN32
 
 //////////////////////////////////////////////////////////////////////
 // CDownloadTransfer close

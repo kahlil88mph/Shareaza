@@ -41,7 +41,7 @@ int main()
 	CHECK( Settings.Connection.InPort == 6346 );
 	CHECK( Settings.Gnutella2.EnableToday == Settings.Gnutella2.EnableAlways );
 	const std::string sUser = compat::ToNativePath( Settings.General.UserPath );
-	CHECK( sUser == sHome + "/.config/Shareaza" );
+	CHECK( sUser == sHome + "/.local/share/Shareaza" );
 	CHECK( IsDir( sUser + "/Data" ) );
 	CHECK( compat::ToNativePath( Settings.Downloads.IncompletePath ) == sHome + "/.local/share/Shareaza/Incomplete" );
 	CHECK( IsDir( sHome + "/.local/share/Shareaza/Incomplete" ) );

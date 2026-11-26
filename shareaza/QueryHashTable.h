@@ -77,7 +77,9 @@ public:
 	DWORD	HashWord(LPCTSTR pszString, size_t nStart, size_t nLength) const;
 	bool	CheckHash(const DWORD nHash) const;
 	int		GetPercent() const;
+#ifdef _WIN32
 	void	Draw(HDC hDC, const RECT* pRC);
+#endif
 protected:
 	bool	OnReset(CPacket* pPacket);
 	bool	OnPatch(CPacket* pPacket);

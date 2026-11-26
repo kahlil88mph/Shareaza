@@ -94,6 +94,20 @@ public:
 
 	CDatabase*			GetDatabase() const;
 
+	// The engine's life (ShareazaHostRun.cpp): Start loads it and connects
+	// if Connection.AutoConnect is set; OnTimer does the main window's
+	// one-second work; Run calls OnTimer once a second until RequestStop
+	// (from any thread); Stop disconnects and saves everything.
+	BOOL				Start();
+	void				OnTimer();
+	void				Run();
+	void				RequestStop();
+	void				Stop();
+
+	// A .torrent to open: posts WM_TORRENT (with a copy of the path) to the
+	// host program, as Windows posts it to the main window.
+	BOOL				OpenTorrent(LPCTSTR lpszFileName, BOOL bDoIt);
+
 	// A file is about to be renamed (pszTarget) or deleted (NULL): transfers
 	// and the library builder let go of it. In ShareazaHostFiles.cpp.
 	void				OnRename(LPCTSTR pszSource, LPCTSTR pszTarget = (LPCTSTR)1);
@@ -105,16 +119,23 @@ public:
 	BOOL				WriteProfileInt(LPCTSTR pszSection, LPCTSTR pszEntry, int nValue);
 
 private:
+	void				LocalSystemChecks();
 	CShareazaApp(const CShareazaApp&);
 	CShareazaApp& operator=(const CShareazaApp&);
 };
 
 extern CShareazaApp theApp;
+extern SYSTEM_INFO System;		// filled at startup, as Shareaza.cpp does
 
 // Engine-facing helpers that Shareaza.h declares on Windows.
 BOOL	LoadString(CString& str, UINT nID);
 CString	LoadString(UINT nID);
 CString GetErrorString(DWORD dwError = GetLastError());
+// "source", "sources" ... in the plural form for num (IDS_STATUS_SOURCE*)
+BOOL	LoadSourcesString(CString& str, DWORD num, bool bFraction = false);
+// Windows marks downloads with a Zone.Identifier stream (the "downloaded
+// from the Internet" warning). Linux has no such convention: FALSE.
+inline bool MarkFileAsDownload(const CString&) { return false; }
 BOOL	CreateDirectory(LPCTSTR szPath);	// whole path; TRUE if it exists afterwards
 // Replace characters Windows forbids in names (as Shareaza.cpp does, so
 // downloads get the same names on both systems).
@@ -153,6 +174,15 @@ inline T GetRandomNum(const T& min, const T& max)
 	T nRandom = 0;
 	compat::RandomBytes( &nRandom, sizeof( T ) );
 	return static_cast< T >( (double)nRandom * ( (double)max - (double)min + 1 ) / ( (double)static_cast< T >( -1 ) + 1 ) + min );
+}
+// Mixed argument types of the same width (0ui64 and a uint64 count: one
+// type on MSVC, unsigned long long and unsigned long here).
+template < typename T, typename U, typename = typename std::enable_if< ! std::is_same< T, U >::value
+	&& std::is_integral< T >::value && std::is_integral< U >::value && sizeof( T ) == sizeof( U )
+	&& std::is_signed< T >::value == std::is_signed< U >::value >::type >
+inline T GetRandomNum(const T& min, const U& max)
+{
+	return GetRandomNum< T >( min, static_cast< T >( max ) );
 }
 template <> __int8 GetRandomNum<__int8>(const __int8& min, const __int8& max);
 template <> __int16 GetRandomNum<__int16>(const __int16& min, const __int16& max);

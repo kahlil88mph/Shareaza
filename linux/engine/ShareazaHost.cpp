@@ -6,6 +6,7 @@
 
 #include "StdAfx.h"
 #include "Shareaza.h"
+#include "SQLite.h"
 #include "Registry.h"
 #include "Settings.h"
 
@@ -20,6 +21,8 @@
 namespace { CString BinaryPath(); }
 
 CShareazaApp theApp;
+
+SYSTEM_INFO System = [] { SYSTEM_INFO o; GetSystemInfo( &o ); return o; }();
 
 CShareazaApp::CShareazaApp()
 	: m_bBusy( 0 )
@@ -57,9 +60,11 @@ CShareazaApp::~CShareazaApp()
 
 bool CShareazaApp::IsLogDisabled(WORD nType) const
 {
-	// Settings.General.LogLevel joins in once Settings is ported; until
-	// then everything up to MSG_INFO is logged.
-	return ( nType & MSG_SEVERITY_MASK ) > MSG_INFO;
+	return
+		// Severity filter
+		( static_cast< DWORD >( nType & MSG_SEVERITY_MASK ) > Settings.General.LogLevel ) ||
+		// Facility filter
+		( ( nType & MSG_FACILITY_MASK ) == MSG_FACILITY_SEARCH && ! Settings.General.SearchLog );
 }
 
 void CShareazaApp::Message(WORD nType, UINT nID, ...)
@@ -67,12 +72,17 @@ void CShareazaApp::Message(WORD nType, UINT nID, ...)
 	if ( IsLogDisabled( nType ) )
 		return;
 	CString strFormat;
-	LoadString( strFormat, nID );
 	CString strTemp;
-	va_list pArgs;
-	va_start( pArgs, nID );
-	strTemp.FormatV( strFormat, pArgs );
-	va_end( pArgs );
+	if ( LoadString( strFormat, nID ) && ! strFormat.IsEmpty() )
+	{
+		va_list pArgs;
+		va_start( pArgs, nID );
+		strTemp.FormatV( strFormat, pArgs );
+		va_end( pArgs );
+	}
+	else
+		// The Linux build has no string table yet: say which message it was
+		strTemp.Format( _T("[message %u]"), nID );
 	PrintMessage( nType, strTemp );
 }
 
@@ -128,7 +138,11 @@ CString CShareazaApp::GetDocumentsFolder() const { return EnvPath( "XDG_DOCUMENT
 CString CShareazaApp::GetDownloadsFolder() const { return EnvPath( "XDG_DOWNLOAD_DIR", "Downloads" ); }
 CString CShareazaApp::GetAppDataFolder() const { return EnvPath( "XDG_CONFIG_HOME", ".config" ); }
 CString CShareazaApp::GetLocalAppDataFolder() const { return EnvPath( "XDG_DATA_HOME", ".local/share" ); }
-CDatabase* CShareazaApp::GetDatabase() const { return NULL; }
+// Data\Shareaza.db3 in the user folder (the thumbnail cache), as on Windows
+CDatabase* CShareazaApp::GetDatabase() const
+{
+	return new CDatabase( Settings.General.UserPath + _T("\\Data\\") CLIENT_NAME_T _T(".db3") );
+}
 
 CString CShareazaApp::GetProgramFilesFolder() const
 {
@@ -160,6 +174,101 @@ CString LoadString(UINT nID)
 {
 	CString str;
 	str.LoadString( nID );
+	return str;
+}
+
+BOOL LoadSourcesString(CString& str, DWORD num, bool bFraction)
+{
+	UINT nID;
+	if ( bFraction )
+		nID = IDS_STATUS_SOURCESOF;
+	else if ( num == 0 )
+		nID = IDS_STATUS_NOSOURCES;
+	else if ( num == 1 )
+		nID = IDS_STATUS_SOURCE;
+	else if ( ( num % 100 ) > 10 && ( num % 100 ) < 20 )
+		nID = IDS_STATUS_SOURCES11TO19;
+	else
+	{
+		switch ( num % 10 )
+		{
+		case 0:		nID = IDS_STATUS_SOURCESTENS; break;
+		case 1:		nID = IDS_STATUS_SOURCES; break;
+		case 2:
+		case 3:
+		case 4:		nID = IDS_STATUS_SOURCES2TO4; break;
+		default:	nID = IDS_STATUS_SOURCES5TO9; break;
+		}
+	}
+	return LoadString( str, nID );
+}
+
+// ---------------------------------------------------------------------------
+// "2002-04-30T08:30Z" times, as Shareaza.cpp writes and reads them (UTC,
+// minutes). Windows converts with mktime twice; timegm gives the same value
+// without the daylight-saving hour that can slip in that way.
+
+DWORD TimeFromString(LPCTSTR pszTime)
+{
+	SYSTEMTIME st = {};
+	FILETIME ft;
+	if ( ! TimeFromString( pszTime, &ft ) || ! FileTimeToSystemTime( &ft, &st ) )
+		return 0;
+	tm t = {};
+	t.tm_year = st.wYear - 1900;
+	t.tm_mon = st.wMonth - 1;
+	t.tm_mday = st.wDay;
+	t.tm_hour = st.wHour;
+	t.tm_min = st.wMinute;
+	const time_t tVal = timegm( &t );
+	return tVal == (time_t)-1 ? 0 : (DWORD)tVal;
+}
+
+CString TimeToString(time_t tVal)
+{
+	tm t = {};
+	CString str;
+	if ( gmtime_r( &tVal, &t ) )
+		str.Format( _T("%.4i-%.2i-%.2iT%.2i:%.2iZ"), t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min );
+	return str;
+}
+
+BOOL TimeFromString(LPCTSTR pszTime, FILETIME* pTime)
+{
+	if ( _tcslen( pszTime ) != 17 ) return FALSE;
+	if ( pszTime[4] != '-' || pszTime[7] != '-' ) return FALSE;
+	if ( pszTime[10] != 'T' || pszTime[13] != ':' || pszTime[16] != 'Z' ) return FALSE;
+
+	SYSTEMTIME pOut = {};
+	int nPart[ 5 ];
+	static const int nAt[ 5 ] = { 0, 5, 8, 11, 14 };
+	for ( int i = 0; i < 5; ++i )
+	{
+		LPCTSTR psz = pszTime + nAt[ i ];
+		if ( i )
+			while ( *psz == '0' ) ++psz;		// "08" is not octal
+		if ( _stscanf( psz, _T("%i"), &nPart[ i ] ) != 1 )
+		{
+			// "00": Shareaza.cpp rejects the time here; it is a valid zero
+			if ( i == 0 || psz == pszTime + nAt[ i ] )
+				return FALSE;
+			nPart[ i ] = 0;
+		}
+	}
+	pOut.wYear = WORD( nPart[ 0 ] );
+	pOut.wMonth = WORD( nPart[ 1 ] );
+	pOut.wDay = WORD( nPart[ 2 ] );
+	pOut.wHour = WORD( nPart[ 3 ] );
+	pOut.wMinute = WORD( nPart[ 4 ] );
+	return SystemTimeToFileTime( &pOut, pTime );
+}
+
+CString TimeToString(FILETIME* pTime)
+{
+	SYSTEMTIME pOut = {};
+	CString str;
+	FileTimeToSystemTime( pTime, &pOut );
+	str.Format( _T("%.4u-%.2u-%.2uT%.2u:%.2uZ"), pOut.wYear, pOut.wMonth, pOut.wDay, pOut.wHour, pOut.wMinute );
 	return str;
 }
 

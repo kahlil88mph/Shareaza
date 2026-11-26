@@ -643,6 +643,7 @@ void CSettings::Load()
 	// Set default program and user paths
 	if ( General.Path.IsEmpty() || ! PathFileExists( General.Path ) )
 	{
+#ifdef _WIN32
 		General.Path = theApp.GetProgramFilesFolder() + _T("\\") CLIENT_NAME_T;
 		if ( ! PathFileExists( General.Path ) )
 		{
@@ -652,11 +653,21 @@ void CSettings::Load()
 				General.Path = theApp.m_strBinaryPath.Left( theApp.m_strBinaryPath.ReverseFind( '\\' ) );
 			}
 		}
+#else
+		// The read-only data folder itself ($SHAREAZA_DATA_DIR, else the program's folder)
+		General.Path = theApp.GetProgramFilesFolder();
+#endif
 	}
 
 	if ( General.UserPath.IsEmpty() || ! CreateDirectory( General.UserPath + _T("\\Data") ) )
 	{
+#ifdef _WIN32
 		General.UserPath = theApp.GetAppDataFolder() + _T("\\") CLIENT_NAME_T;
+#else
+		// Files the engine keeps, next to the incomplete downloads ($XDG_DATA_HOME/Shareaza);
+		// the settings are in $XDG_CONFIG_HOME/shareaza (Registry.cpp)
+		General.UserPath = theApp.GetLocalAppDataFolder() + _T("\\") CLIENT_NAME_T;
+#endif
 		CreateDirectory( General.UserPath + _T("\\Data") );
 	}
 

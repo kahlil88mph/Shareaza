@@ -230,11 +230,13 @@ void CHttpRequest::Cancel()
 {
 	if ( ! IsPending() ) return;
 
+#ifdef _WIN32
 	if ( m_hInternet )
 	{
 		InternetCloseHandle( m_hInternet );
 		m_hInternet = NULL;
 	}
+#endif // _WIN32 (Linux: the transfer checks IsThreadEnabled and stops)
 
 	CloseThread();
 }
@@ -242,6 +244,7 @@ void CHttpRequest::Cancel()
 //////////////////////////////////////////////////////////////////////
 // CHttpRequest thread run
 
+#ifdef _WIN32
 void CHttpRequest::OnRun()
 {
 	ASSERT( m_sURL.GetLength() );
@@ -323,6 +326,7 @@ void CHttpRequest::OnRun()
 		PostMessage( m_hNotifyWnd, m_nNotifyMsg, m_nNotifyParam, 0 );
 	}
 }
+#endif // _WIN32 (Linux: linux/engine/HttpRequestCurl.cpp)
 
 void CHttpRequest::EnableCookie(bool bEnable)
 {

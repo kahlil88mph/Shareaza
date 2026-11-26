@@ -19,6 +19,7 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <sys/syscall.h>
+#include <iconv.h>
 
 // ---------------------------------------------------------------------------
 // Memory
@@ -333,6 +334,45 @@ namespace {
 UINT GetACP() { return 1252; }
 UINT GetOEMCP() { return 437; }
 
+// Code pages other than UTF-8 and Windows-1252 (the ANSI code page here),
+// decoded with iconv ("CP932", "CP1251", ...). Bytes the code page cannot
+// decode become U+FFFD. False if iconv does not know the code page.
+static bool DecodeCodePage(UINT nCodePage, const char* psz, size_t n, std::wstring& w)
+{
+	if ( nCodePage == CP_ACP || nCodePage == CP_THREAD_ACP || nCodePage == 1252 || nCodePage == 20127 )
+		return false;
+	if ( nCodePage == CP_OEMCP )
+		nCodePage = GetOEMCP();
+	char szName[ 16 ];
+	snprintf( szName, sizeof( szName ), "CP%u", nCodePage );
+	iconv_t cd = iconv_open( "WCHAR_T", szName );
+	if ( cd == (iconv_t)-1 )
+		return false;
+	w.clear();
+	char* pIn = const_cast< char* >( psz );
+	size_t nIn = n;
+	wchar_t szOut[ 256 ];
+	while ( nIn )
+	{
+		char* pOut = (char*)szOut;
+		size_t nOut = sizeof( szOut );
+		const size_t r = iconv( cd, &pIn, &nIn, &pOut, &nOut );
+		w.append( szOut, ( sizeof( szOut ) - nOut ) / sizeof( wchar_t ) );
+		if ( r == (size_t)-1 )
+		{
+			if ( errno == E2BIG )
+				continue;
+			// EILSEQ, or EINVAL (a sequence cut off at the end): skip a byte
+			w += (wchar_t)0xFFFD;
+			++pIn;
+			--nIn;
+			iconv( cd, NULL, NULL, NULL, NULL );
+		}
+	}
+	iconv_close( cd );
+	return true;
+}
+
 int MultiByteToWideChar(UINT CodePage, DWORD dwFlags, LPCSTR psz, int cb, LPWSTR pwsz, int cch)
 {
 	if ( ! psz || cb == 0 || cch < 0 )
@@ -352,7 +392,7 @@ int MultiByteToWideChar(UINT CodePage, DWORD dwFlags, LPCSTR psz, int cb, LPWSTR
 			return 0;
 		}
 	}
-	else
+	else if ( ! DecodeCodePage( CodePage, psz, n, w ) )
 	{
 		w.reserve( n );
 		for ( size_t i = 0; i < n; ++i )
@@ -835,4 +875,289 @@ INT WSAAddressToStringW(LPSOCKADDR pAddress, DWORD, LPWSAPROTOCOL_INFOW, LPWSTR 
 	for ( DWORD i = 0; i < nNeed; ++i ) pszOut[ i ] = (wchar_t)(unsigned char)sz[ i ];
 	*pnOut = nNeed;
 	return 0;
+}
+
+// ---------------------------------------------------------------------------
+// System information and memory
+
+#include <sys/mman.h>
+#include <fstream>
+#include <map>
+#include <mutex>
+
+void GetSystemInfo(LPSYSTEM_INFO p)
+{
+	if ( ! p ) return;
+	memset( p, 0, sizeof( *p ) );
+	const long nPage = sysconf( _SC_PAGESIZE );
+	const long nCPU = sysconf( _SC_NPROCESSORS_ONLN );
+	p->dwPageSize = nPage > 0 ? (DWORD)nPage : 4096;
+	p->dwAllocationGranularity = 65536;
+	p->dwNumberOfProcessors = nCPU > 0 ? (DWORD)nCPU : 1;
+	p->dwActiveProcessorMask = p->dwNumberOfProcessors >= 64 ? ~(DWORD_PTR)0 : ( ( (DWORD_PTR)1 << p->dwNumberOfProcessors ) - 1 );
+#if defined( __x86_64__ )
+	p->wProcessorArchitecture = 9;		// PROCESSOR_ARCHITECTURE_AMD64
+#elif defined( __aarch64__ )
+	p->wProcessorArchitecture = 12;		// PROCESSOR_ARCHITECTURE_ARM64
+#endif
+}
+
+BOOL GlobalMemoryStatusEx(LPMEMORYSTATUSEX p)
+{
+	if ( ! p || p->dwLength != sizeof( MEMORYSTATUSEX ) )
+	{
+		SetLastError( ERROR_INVALID_PARAMETER );
+		return FALSE;
+	}
+	ULONGLONG nTotal = 0, nAvail = 0, nFree = 0, nSwapTotal = 0, nSwapFree = 0;
+	bool bAvail = false;
+	std::ifstream f( "/proc/meminfo" );
+	std::string sKey;
+	ULONGLONG nValue;
+	std::string sUnit;
+	while ( f >> sKey >> nValue )
+	{
+		std::getline( f, sUnit );
+		nValue *= 1024;		// kB
+		if ( sKey == "MemTotal:" ) nTotal = nValue;
+		else if ( sKey == "MemAvailable:" ) { nAvail = nValue; bAvail = true; }
+		else if ( sKey == "MemFree:" ) nFree = nValue;
+		else if ( sKey == "SwapTotal:" ) nSwapTotal = nValue;
+		else if ( sKey == "SwapFree:" ) nSwapFree = nValue;
+	}
+	if ( ! nTotal )
+	{
+		SetLastError( ERROR_NOT_SUPPORTED );
+		return FALSE;
+	}
+	if ( ! bAvail )
+		nAvail = nFree;
+	const DWORD nLength = p->dwLength;
+	memset( p, 0, sizeof( *p ) );
+	p->dwLength = nLength;
+	p->ullTotalPhys = nTotal;
+	p->ullAvailPhys = nAvail;
+	p->dwMemoryLoad = (DWORD)( ( nTotal - std::min( nAvail, nTotal ) ) * 100 / nTotal );
+	p->ullTotalPageFile = nTotal + nSwapTotal;
+	p->ullAvailPageFile = nAvail + nSwapFree;
+	p->ullTotalVirtual = (ULONGLONG)1 << 47;
+	p->ullAvailVirtual = p->ullTotalVirtual;
+	return TRUE;
+}
+
+namespace {
+	std::mutex& VirtualBlocksLock() { static std::mutex m; return m; }
+	std::map< void*, size_t >& VirtualBlocks() { static std::map< void*, size_t > m; return m; }
+}
+
+LPVOID VirtualAlloc(LPVOID lpAddress, SIZE_T dwSize, DWORD flAllocationType, DWORD flProtect)
+{
+	if ( lpAddress || ! dwSize || ! ( flAllocationType & ( MEM_COMMIT | MEM_RESERVE ) ) )
+	{
+		SetLastError( ERROR_INVALID_PARAMETER );
+		return NULL;
+	}
+	int nProt = PROT_NONE;
+	if ( ( flAllocationType & MEM_COMMIT ) && flProtect == PAGE_READWRITE ) nProt = PROT_READ | PROT_WRITE;
+	else if ( ( flAllocationType & MEM_COMMIT ) && flProtect == PAGE_READONLY ) nProt = PROT_READ;
+	void* p = mmap( NULL, dwSize, nProt, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0 );
+	if ( p == MAP_FAILED )
+	{
+		SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+		return NULL;
+	}
+	// munmap needs the size; keep it in a table, as VirtualFree gets 0.
+	std::lock_guard< std::mutex > l( VirtualBlocksLock() );
+	VirtualBlocks()[ p ] = dwSize;
+	return p;
+}
+
+BOOL VirtualFree(LPVOID lpAddress, SIZE_T, DWORD dwFreeType)
+{
+	if ( dwFreeType != MEM_RELEASE )
+	{
+		SetLastError( ERROR_INVALID_PARAMETER );
+		return FALSE;
+	}
+	size_t nSize;
+	{
+		std::lock_guard< std::mutex > l( VirtualBlocksLock() );
+		auto i = VirtualBlocks().find( lpAddress );
+		if ( i == VirtualBlocks().end() )
+		{
+			SetLastError( ERROR_INVALID_ADDRESS );
+			return FALSE;
+		}
+		nSize = i->second;
+		VirtualBlocks().erase( i );
+	}
+	return munmap( lpAddress, nSize ) == 0;
+}
+
+// ---------------------------------------------------------------------------
+// IdnToAscii over libidn2
+
+#include <idn2.h>
+
+int IdnToAscii(DWORD, LPCWSTR lpUnicodeCharStr, int cchUnicodeChar, LPWSTR lpASCIICharStr, int cchASCIIChar)
+{
+	if ( ! lpUnicodeCharStr || cchUnicodeChar == 0 || cchASCIIChar < 0 || ( cchASCIIChar && ! lpASCIICharStr ) )
+	{
+		SetLastError( ERROR_INVALID_PARAMETER );
+		return 0;
+	}
+	const std::wstring sIn = cchUnicodeChar < 0 ? std::wstring( lpUnicodeCharStr ) : std::wstring( lpUnicodeCharStr, (size_t)cchUnicodeChar );
+	// A terminator counted in the input is written to the output too (Windows does)
+	const bool bTerminated = cchUnicodeChar < 0 || ( ! sIn.empty() && sIn.back() == 0 );
+	std::wstring sName = sIn;
+	while ( ! sName.empty() && sName.back() == 0 )
+		sName.pop_back();
+
+	std::string sUtf8;
+	for ( wchar_t c : sName )
+	{
+		const uint32_t u = (uint32_t)c;
+		if ( u < 0x80 ) sUtf8 += (char)u;
+		else if ( u < 0x800 ) { sUtf8 += (char)( 0xC0 | ( u >> 6 ) ); sUtf8 += (char)( 0x80 | ( u & 0x3F ) ); }
+		else if ( u < 0x10000 ) { sUtf8 += (char)( 0xE0 | ( u >> 12 ) ); sUtf8 += (char)( 0x80 | ( ( u >> 6 ) & 0x3F ) ); sUtf8 += (char)( 0x80 | ( u & 0x3F ) ); }
+		else { sUtf8 += (char)( 0xF0 | ( u >> 18 ) ); sUtf8 += (char)( 0x80 | ( ( u >> 12 ) & 0x3F ) ); sUtf8 += (char)( 0x80 | ( ( u >> 6 ) & 0x3F ) ); sUtf8 += (char)( 0x80 | ( u & 0x3F ) ); }
+	}
+
+	char* pOut = NULL;
+	if ( idn2_to_ascii_8z( sUtf8.c_str(), &pOut, IDN2_NONTRANSITIONAL ) != IDN2_OK || ! pOut )
+	{
+		SetLastError( ERROR_INVALID_NAME );
+		return 0;
+	}
+	std::wstring sOut;
+	for ( const char* p = pOut; *p; ++p )
+		sOut += (wchar_t)(unsigned char)*p;
+	idn2_free( pOut );
+	if ( bTerminated )
+		sOut += L'\0';
+
+	const int nOut = (int)sOut.size();
+	if ( cchASCIIChar == 0 )
+		return nOut;
+	if ( nOut > cchASCIIChar )
+	{
+		SetLastError( ERROR_INSUFFICIENT_BUFFER );
+		return 0;
+	}
+	memcpy( lpASCIICharStr, sOut.data(), nOut * sizeof( wchar_t ) );
+	return nOut;
+}
+
+// ---------------------------------------------------------------------------
+// Locales
+
+namespace {
+	// Primary language -> ANSI code page (Windows' defaults)
+	UINT AnsiCodePage(LCID nLocale)
+	{
+		const WORD nLang = (WORD)( nLocale & 0xFFFF );
+		switch ( nLang )
+		{
+		case 0x0804: case 0x1004: return 936;		// Chinese (PRC, Singapore)
+		case 0x0404: case 0x0C04: case 0x1404: return 950;	// Chinese (Taiwan, Hong Kong, Macao)
+		case 0x081A: case 0x141A: case 0x241A: return 1250;	// Serbian (Latin), Bosnian (Latin)
+		case 0x0C1A: case 0x201A: case 0x281A: return 1251;	// Serbian (Cyrillic), Bosnian (Cyrillic)
+		}
+		switch ( nLang & 0x3FF )
+		{
+		case 0x11: return 932;		// Japanese
+		case 0x12: return 949;		// Korean
+		case 0x1E: return 874;		// Thai
+		case 0x05: case 0x0E: case 0x15: case 0x18: case 0x1B: case 0x24: case 0x1A: case 0x1C:
+			return 1250;			// Czech, Hungarian, Polish, Romanian, Slovak, Slovenian, Croatian, Albanian
+		case 0x19: case 0x22: case 0x23: case 0x02: case 0x2F: case 0x3F: case 0x40: case 0x44: case 0x50:
+			return 1251;			// Russian, Ukrainian, Belarusian, Bulgarian, Macedonian, Kazakh, Kyrgyz, Tatar, Mongolian
+		case 0x08: return 1253;		// Greek
+		case 0x1F: case 0x2C: case 0x43:
+			return 1254;			// Turkish, Azeri (Latin), Uzbek (Latin)
+		case 0x0D: return 1255;		// Hebrew
+		case 0x01: case 0x29: case 0x20:
+			return 1256;			// Arabic, Persian, Urdu
+		case 0x25: case 0x26: case 0x27:
+			return 1257;			// Estonian, Latvian, Lithuanian
+		case 0x2A: return 1258;		// Vietnamese
+		default: return 1252;
+		}
+	}
+
+	UINT CharsetOf(UINT nCodePage)
+	{
+		switch ( nCodePage )
+		{
+		case 932: return SHIFTJIS_CHARSET;
+		case 936: return GB2312_CHARSET;
+		case 949: return HANGUL_CHARSET;
+		case 950: return CHINESEBIG5_CHARSET;
+		case 874: return THAI_CHARSET;
+		case 1250: return EASTEUROPE_CHARSET;
+		case 1251: return RUSSIAN_CHARSET;
+		case 1253: return GREEK_CHARSET;
+		case 1254: return TURKISH_CHARSET;
+		case 1255: return HEBREW_CHARSET;
+		case 1256: return ARABIC_CHARSET;
+		case 1257: return BALTIC_CHARSET;
+		case 1258: return VIETNAMESE_CHARSET;
+		case 1252: return ANSI_CHARSET;
+		default: return DEFAULT_CHARSET;
+		}
+	}
+}
+
+BOOL IsValidLocale(LCID Locale, DWORD)
+{
+	const WORD nPrimary = (WORD)( Locale & 0x3FF );
+	return nPrimary >= 0x01 && nPrimary <= 0x92;
+}
+
+int GetLocaleInfoW(LCID Locale, LCTYPE LCType, LPWSTR lpLCData, int cchData)
+{
+	if ( ( LCType & 0xFFFF ) != LOCALE_IDEFAULTANSICODEPAGE || cchData < 0 || ( cchData && ! lpLCData ) )
+	{
+		SetLastError( ( LCType & 0xFFFF ) != LOCALE_IDEFAULTANSICODEPAGE ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER );
+		return 0;
+	}
+	wchar_t sz[ 16 ];
+	const int n = swprintf( sz, 16, L"%u", AnsiCodePage( Locale ) ) + 1;
+	if ( cchData == 0 )
+		return n;
+	if ( cchData < n )
+	{
+		SetLastError( ERROR_INSUFFICIENT_BUFFER );
+		return 0;
+	}
+	wmemcpy( lpLCData, sz, n );
+	return n;
+}
+
+BOOL TranslateCharsetInfo(DWORD* lpSrc, LPCHARSETINFO lpCs, DWORD dwFlags)
+{
+	if ( ! lpCs )
+		return FALSE;
+	memset( lpCs, 0, sizeof( *lpCs ) );
+	const UINT nValue = (UINT)(UINT_PTR)lpSrc;		// passed by value in the pointer, as on Windows
+	if ( dwFlags == TCI_SRCCODEPAGE )
+	{
+		if ( CharsetOf( nValue ) == DEFAULT_CHARSET )
+			return FALSE;
+		lpCs->ciACP = nValue;
+		lpCs->ciCharset = CharsetOf( nValue );
+		return TRUE;
+	}
+	if ( dwFlags == TCI_SRCCHARSET )
+	{
+		static const UINT nPages[] = { 1252, 932, 936, 949, 950, 874, 1250, 1251, 1253, 1254, 1255, 1256, 1257, 1258 };
+		for ( UINT n : nPages )
+			if ( CharsetOf( n ) == nValue )
+			{
+				lpCs->ciACP = n;
+				lpCs->ciCharset = nValue;
+				return TRUE;
+			}
+	}
+	return FALSE;
 }

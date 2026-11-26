@@ -72,6 +72,8 @@ void SetResourceString(UINT nID, const wchar_t* pszText);
 
 } // namespace compat
 
+BSTR SysAllocStringLen(const wchar_t* psz, UINT nLen);	// compat/ole.h
+
 template< typename Ch >
 class CStringT
 {
@@ -109,6 +111,12 @@ public:
 	int GetLength() const { return (int)m_s.size(); }
 	bool IsEmpty() const { return m_s.empty(); }
 	void Empty() { m_s.clear(); }
+	// A new BSTR holding the string (converted from the ANSI code page for CStringA)
+	BSTR AllocSysString() const
+	{
+		const CStringT< wchar_t > w( GetString() );
+		return ::SysAllocStringLen( w.GetString(), (UINT)w.GetLength() );
+	}
 	const Ch* GetString() const { return m_s.c_str(); }
 	operator const Ch*() const { return m_s.c_str(); }
 	Ch GetAt(int i) const { return m_s[ (size_t)i ]; }

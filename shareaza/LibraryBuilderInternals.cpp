@@ -69,6 +69,7 @@ LPCTSTR GetColorsByBits(DWORD nBits)
 		return _T("16.7M + Alpha");
 }
 
+#ifdef _WIN32
 bool PropGetValue(IPropertyStore* pStore, const PROPERTYKEY& key, DWORD& val)
 {
 	CComPropVariant prop;
@@ -193,6 +194,7 @@ bool PropGetValue(IPropertyStore* pStore, const PROPERTYKEY& key, CString& val)
 
 //////////////////////////////////////////////////////////////////////
 // CLibraryBuilderInternals extract metadata (threaded)
+#endif // _WIN32
 
 bool CLibraryBuilderInternals::ExtractMetadata(DWORD nIndex, const CString& strPath, HANDLE hFile)
 {
@@ -311,6 +313,7 @@ bool CLibraryBuilderInternals::ExtractMetadata(DWORD nIndex, const CString& strP
 	return false;
 }
 
+#ifdef _WIN32
 bool CLibraryBuilderInternals::ExtractProperties(DWORD nIndex, const CString& strPath)
 {
 	bool bSuccess = false;
@@ -516,6 +519,14 @@ bool CLibraryBuilderInternals::ExtractProperties(DWORD nIndex, const CString& st
 
 	return bSuccess;
 }
+#else
+// Windows asks the shell's property system (IPropertyStore) about any file
+// type it has a handler for. Linux has no common equivalent.
+bool CLibraryBuilderInternals::ExtractProperties(DWORD /*nIndex*/, const CString& /*strPath*/)
+{
+	return false;
+}
+#endif // _WIN32
 
 //////////////////////////////////////////////////////////////////////
 // CLibraryBuilderInternals ID3v1 (threaded)
@@ -1292,6 +1303,7 @@ bool CLibraryBuilderInternals::ScanMP3Frame(CXMLElement* pXML, HANDLE hFile, DWO
 	return true;
 }
 
+#ifdef _WIN32
 //////////////////////////////////////////////////////////////////////
 // CLibraryBuilderInternals version information (threaded)
 
@@ -1572,6 +1584,22 @@ CString CLibraryBuilderInternals::GetSummaryField(MSIHANDLE hSummaryInfo, UINT n
 
 	return strValue;
 }
+#else
+//////////////////////////////////////////////////////////////////////
+// Version resources (.exe, .dll) and installer packages (.msi) are read
+// with Windows' version and MSI APIs. Linux reports no metadata for them.
+
+bool CLibraryBuilderInternals::ReadVersion(DWORD /*nIndex*/, LPCTSTR /*pszPath*/)
+{
+	return false;
+}
+
+bool CLibraryBuilderInternals::ReadMSI(DWORD /*nIndex*/, LPCTSTR /*pszPath*/)
+{
+	return false;
+}
+
+#endif // _WIN32
 
 //////////////////////////////////////////////////////////////////////
 // CLibraryBuilderInternals FLV

@@ -23,18 +23,14 @@ import sys
 SRC = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 ENGINE = os.path.join(SRC, "shareaza")
 
-# Windows interface: replaced by Shareaza-Qt, not ported.
-GUI = re.compile(r"^(Ctrl|Wnd|Dlg|Page|Skin|Window|CoolMenu|CoolInterface|LiveList|RichDocument|"
-                 r"RichElement|RichView|RichFragment|ImageFile|Flags|ShellIcons|Colors|Plugins|"
-                 r"WizardSheet|FontManager|Graph|AutocompleteEdit|ComboListCtrl|Emoticons|"
-                 r"ShareazaDataSource|DDEServer|IEProtocol|Scheduler|Splash|"
-                 # the Windows application around the engine: setup wizard, plugin
-                 # automation object, chat and menu windows, interface helpers
-                 r"Wizard|Application\.|Shareaza\.cpp|ChatWindows|ComMenu|ComToolbar|FragmentBar|"
-                 r"MetaList|ImageServices|WindowManager|BitziDownloader|FileExecutor|"
-                 # Windows services the Linux build replaces: the registry (linux/engine/
-                 # Registry.cpp), UPnP over COM (miniupnpc), Windows Firewall, AMSI
-                 r"Registry\.cpp|UPnPFinder|UPnPNAT|Firewall|AntiVirus)")
+# Sources the Linux build leaves out (shared with linux/CMakeLists.txt)
+def windows_only():
+    with open(os.path.join(SRC, "linux", "engine", "windows-only.txt")) as f:
+        names = [l.strip() for l in f if l.strip() and not l.startswith("#")]
+    return re.compile("^(" + "|".join(names) + ")")
+
+
+GUI = windows_only()
 
 
 HOST = os.path.join(SRC, "linux", "engine")

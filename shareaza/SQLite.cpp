@@ -20,7 +20,11 @@
 //
 
 #include "StdAfx.h"
+#ifdef _WIN32
 #include "../sqlite3/sqlite3.h"
+#else
+#include <sqlite3.h>	// the system SQLite (the bundled copy is far older)
+#endif
 #include "SQLite.h"
 
 #ifdef _DEBUG

@@ -27,7 +27,9 @@
 #include "Datagrams.h"
 #include "DiscoveryServices.h"
 #include "Downloads.h"
+#ifdef _WIN32
 #include "Firewall.h"
+#endif
 #include "G1Neighbour.h"
 #include "G1Packet.h"
 #include "G2Packet.h"
@@ -56,9 +58,13 @@
 #endif // _WIN32
 
 #include "MiniUPnP.h"		// UPnP tier 0 - MiniUPnPc library
+#ifdef _WIN32
 #include "UPnPNAT.h"		// UPnP tier 1 - Windows modern
 #include "UPnPFinder.h"		// UPnP tier 2 - Windows legacy
 #define UPNP_MAX		2	// UPnP max tier number (0,1,2)
+#else
+#define UPNP_MAX		0	// Linux: MiniUPnPc only (the other tiers are Windows COM services)
+#endif
 
 #ifdef _DEBUG
 #undef THIS_FILE
@@ -154,6 +160,16 @@ BOOL CNetwork::Init()
 		Cleanup();
 	}
 
+#ifndef _WIN32
+	// WSAAsyncGetHostByName results come here: Windows posts them to the
+	// main window, which passes WM_WINSOCK on to OnWinsock.
+	compat::SetAsyncMessageSink( [] (HWND, UINT nMsg, WPARAM wParam, LPARAM lParam)
+	{
+		if ( nMsg == WM_WINSOCK )
+			Network.OnWinsock( wParam, lParam );
+	} );
+#endif // _WIN32
+
 	return TRUE;
 }
 
@@ -165,6 +181,7 @@ void CNetwork::CheckFirewall(WORD nPort)
 {
 	m_nFirewallCheckedPort = nPort;
 
+#ifdef _WIN32
 	CFirewall oFirewall;
 	if ( ! oFirewall.Init() || ! oFirewall.IsFirewallOn() )
 		return;
@@ -183,6 +200,7 @@ void CNetwork::CheckFirewall(WORD nPort)
 	else if ( bBlockedTCP || bBlockedUDP )
 		theApp.Message( MSG_NOTICE, _T("Windows Firewall blocks incoming %s for Shareaza on this network. If Windows treats this network as Public, set it to Private; otherwise run the installer again with the firewall option, or allow Shareaza.exe in Windows Firewall."),
 			bBlockedTCP && bBlockedUDP ? _T("TCP and UDP") : ( bBlockedTCP ? _T("TCP") : _T("UDP") ) );
+#endif // _WIN32 (Linux firewalls have no common interface to ask)
 }
 
 void CNetwork::Clear()
@@ -236,6 +254,7 @@ BOOL CNetwork::IsSelfIP(const IN6_ADDR& nAddress) const
 	return m_pHostAddressesIPv6.find( nAddress ) != m_pHostAddressesIPv6.end();
 }
 
+#ifdef _WIN32
 HINTERNET CNetwork::InternetOpen()
 {
 	__try
@@ -283,6 +302,32 @@ bool CNetwork::IsAvailable() const
 
 	return false;
 }
+
+#else // _WIN32
+
+// WinINet's "attempt to connect" dial-up prompt has no Linux counterpart.
+bool CNetwork::InternetConnect()
+{
+	return true;
+}
+
+// Online when an interface other than loopback is up and has an address.
+bool CNetwork::IsAvailable() const
+{
+	ifaddrs* pList = NULL;
+	if ( getifaddrs( &pList ) != 0 )
+		return true;	// cannot tell: do not block connecting
+	bool bAvailable = false;
+	for ( const ifaddrs* p = pList; p && ! bAvailable; p = p->ifa_next )
+	{
+		if ( ! p->ifa_addr || ( p->ifa_flags & IFF_LOOPBACK ) || ! ( p->ifa_flags & IFF_UP ) || ! ( p->ifa_flags & IFF_RUNNING ) )
+			continue;
+		bAvailable = ( p->ifa_addr->sa_family == AF_INET || p->ifa_addr->sa_family == AF_INET6 );
+	}
+	freeifaddrs( pList );
+	return bAvailable;
+}
+#endif // _WIN32
 
 bool CNetwork::IsConnected() const
 {
@@ -703,11 +748,22 @@ BOOL CNetwork::AsyncResolve(LPCTSTR pszAddress, WORD nPort, PROTOCOLID nProtocol
 		pResolve->m_nPort = nPort;
 		pResolve->m_nCommand = nCommand;
 
+#ifdef _WIN32
 		HANDLE hAsync = WSAAsyncGetHostByName( AfxGetMainWnd()->GetSafeHwnd(), WM_WINSOCK,
 			CT2CA( pszAddress ), pResolve->m_pBuffer, MAXGETHOSTSTRUCT );
 		if ( hAsync )
 		{
 			CQuickLock pLock( m_pLookupsSection );
+#else
+		// The answer comes on a worker thread and may arrive before
+		// WSAAsyncGetHostByName returns: hold the lock that OnWinsock's
+		// GetResolve takes until the request is in the list.
+		CQuickLock pLock( m_pLookupsSection );
+		HANDLE hAsync = WSAAsyncGetHostByName( NULL, WM_WINSOCK,
+			CT2CA( pszAddress ), pResolve->m_pBuffer, MAXGETHOSTSTRUCT );
+		if ( hAsync )
+		{
+#endif // _WIN32
 			m_pLookups.SetAt( hAsync, pResolve.release() );
 			DEBUG_ONLY( theApp.Message( MSG_DEBUG, _T("Network name resolver has %u pending requests."), m_pLookups.GetCount() ) );
 			return TRUE;
@@ -1018,6 +1074,7 @@ BOOL CNetwork::IsHomeNetwork(const IN_ADDR* pAddress) const
 	if ( ( pAddress->S_un.S_addr & 0xFFFF ) == 0xFEA9 ) // 169.254.0.0/16
 		return TRUE;	
 
+#ifdef _WIN32
 	// Take an IP address table
 	char mib[ sizeof(MIB_IPADDRTABLE) + 32 * sizeof(MIB_IPADDRROW) ];
 	ULONG nSize = sizeof(mib);
@@ -1052,6 +1109,31 @@ BOOL CNetwork::IsHomeNetwork(const IN_ADDR* pAddress) const
 			}
 		}
 	}
+#else
+	// The same check over the interfaces that are up: is the address in the
+	// subnet of one of our own private addresses?
+	ifaddrs* pList = NULL;
+	if ( getifaddrs( &pList ) == 0 )
+	{
+		BOOL bHome = FALSE;
+		for ( const ifaddrs* p = pList; p && ! bHome; p = p->ifa_next )
+		{
+			if ( ! p->ifa_addr || ! p->ifa_netmask || p->ifa_addr->sa_family != AF_INET || ! ( p->ifa_flags & IFF_UP ) )
+				continue;
+			const DWORD dwAddr = ( (const SOCKADDR_IN*)p->ifa_addr )->sin_addr.s_addr;
+			const DWORD dwMask = ( (const SOCKADDR_IN*)p->ifa_netmask )->sin_addr.s_addr;
+			if ( dwAddr == 0x0100007f || dwAddr == 0x0 ) // loopback or 0.0.0.0
+				continue;
+			IN_ADDR nMyAddress = { 0 };
+			nMyAddress.S_un.S_addr = dwAddr;
+			if ( ! IsLocalAreaNetwork( &nMyAddress ) )
+				continue;
+			bHome = ( ( dwAddr & dwMask ) == ( pAddress->S_un.S_addr & dwMask ) );
+		}
+		freeifaddrs( pList );
+		return bHome;
+	}
+#endif // _WIN32
 	return FALSE;
 }
 
@@ -1194,6 +1276,7 @@ bool CNetwork::PreRun()
 	// Act like server application
 	SetThreadExecutionState( ES_SYSTEM_REQUIRED | ES_CONTINUOUS );
 
+#ifdef _WIN32
 	// Make sure WinINet is connected (IE is not in offline mode)
 	if ( Settings.Connection.ForceConnectedState )
 	{
@@ -1204,6 +1287,7 @@ bool CNetwork::PreRun()
 		InternetSetOption( hInternet, INTERNET_OPTION_CONNECTED_STATE, &ici, sizeof(ici) );
 		InternetCloseHandle( hInternet );
 	}
+#endif // _WIN32
 
 	if ( ! InternetConnect() )
 	{
@@ -2045,6 +2129,7 @@ int CNetwork::RecvFrom(SOCKET s, char* buf, int len, SOCKADDR_IN6* pFrom)
 	}
 }
 
+#ifdef _WIN32
 HINTERNET CNetwork::InternetOpenUrl(HINTERNET hInternet, LPCWSTR lpszUrl, LPCWSTR lpszHeaders, DWORD dwHeadersLength, DWORD dwFlags)
 {
 	__try	// Fix against stupid firewalls like (iS3 Anti-Spyware or Norman Virus Control)
@@ -2056,6 +2141,8 @@ HINTERNET CNetwork::InternetOpenUrl(HINTERNET hInternet, LPCWSTR lpszUrl, LPCWST
 		return NULL;
 	}
 }
+
+#endif // _WIN32
 
 void CNetwork::Cleanup()
 {
@@ -2077,11 +2164,13 @@ void CNetwork::MapPorts()
 
 	m_bUPnPPortsForwarded = TRI_UNKNOWN;
 
+#ifdef _WIN32
 	// UPnP Device Host Service
 	AreServiceHealthy( _T("upnphost") );
 
 	// Simple Service Discovery Protocol Service
 	AreServiceHealthy( _T("SSDPSRV") );
+#endif // _WIN32
 
 	if ( ! UPnPFinder )
 	{
@@ -2093,12 +2182,14 @@ void CNetwork::MapPorts()
 		case 0:
 			UPnPFinder.Attach( new CMiniUPnP() );
 			break;
+#ifdef _WIN32
 		case 1:
 			UPnPFinder.Attach( new CUPnPNAT() );
 			break;
 		case 2:
 			UPnPFinder.Attach( new CUPnPFinder() );
 			break;
+#endif // _WIN32
 		}
 	}
 

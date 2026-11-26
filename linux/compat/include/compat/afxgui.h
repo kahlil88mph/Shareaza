@@ -117,6 +117,11 @@ public:
 	void Restore() {}
 };
 
+// List column alignment (CSchemaMember keeps it for the interface)
+#define LVCFMT_LEFT   0x0000
+#define LVCFMT_RIGHT  0x0001
+#define LVCFMT_CENTER 0x0002
+
 // No main window on Linux.
 inline CWnd* AfxGetMainWnd() { return NULL; }
 #define SW_HIDE 0

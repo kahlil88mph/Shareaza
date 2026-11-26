@@ -1,7 +1,7 @@
 # Native Linux engine (feasibility test)
 
-This directory builds parts of the Shareaza engine as native Linux code, with
-no Wine. The aim is a headless engine that serves the same web remote and
+This directory builds the Shareaza engine as native Linux code, with no
+Wine. The aim is a headless engine that serves the same web remote and
 JSON API as the Windows build, so Shareaza-Qt can drive it unchanged.
 
 The approach is to keep the engine's own code and swap out what is under it.
@@ -21,8 +21,20 @@ lookup), and the engine relies on that in hundreds of places. Clang's
 `-fdelayed-template-parsing -fms-extensions` behaves the same way, and GCC
 has no equivalent.
 
-Also needed: zlib, bzip2, Boost headers. `rhash`, if installed, is used to
-cross-check the hashes.
+Also needed: zlib, bzip2, libcurl, SQLite 3, libidn2 (with pkg-config) and
+the Boost headers. `rhash`, if installed, is used to cross-check the hashes.
+
+The build makes `shareaza-daemon`, the engine without windows. It runs until
+Ctrl+C, SIGTERM or SIGHUP, then saves and stops:
+
+```bash
+SHAREAZA_DATA_DIR=$PWD build-linux/shareaza-daemon             # data: Schemas, Data, Remote
+SHAREAZA_DATA_DIR=$PWD build-linux/shareaza-daemon --connect   # and connect now
+```
+
+It connects at start when `Connection.AutoConnect` is set (the default), except on
+the first run, as on Windows. Settings are in `$XDG_CONFIG_HOME/shareaza/Shareaza.ini`,
+and the engine's files in `$XDG_DATA_HOME/Shareaza`.
 
 ## What builds and passes
 
@@ -37,24 +49,23 @@ cross-check the hashes.
 | Compatibility layer | `compat/` | `test-compat`, `test-afx`: printf/scanf semantics, FormatMessage (CString's and `::FormatMessage` from a string), FoldString accent splitting, code pages, CString, MFC and ATL collections, exceptions, locks, events, threads, multi-object waits |
 | Files and folders | `compat/` (Win32 file API) | `test-files`: file handles (64-bit seeks, short reads, positioned I/O, file times), moves and copies with progress and cancel, directory listing with Windows wildcards, change notifications (inotify), disk space, CTime in archives |
 | Strings and file types | `Strings.cpp`, `engine/ShellIcons.cpp` | `test-strings`: IPv4/IPv6 address strings in Windows format, URL and UTF-8 helpers, lower-casing beyond ASCII, MIME types, list column sorting (addresses, sizes, counts, text) |
-| Searches, host browsing, private chat | `engine/SearchSessions.cpp`, `engine/BrowseSessions.cpp`, `engine/PrivateChats.cpp`, with `MatchObjects`, `QuerySearch`, `ManagedSearch`, `HostBrowser`, `ChatSession`, `Remote` | Compile only. Linking them pulls in the network layer, so their tests come with it |
+| Sockets | `compat/src/winsock.cpp` | `test-winsock`, over loopback: `WSAEventSelect` events (connect, accept, read, write, close, refused, reset), connecting before selecting, `WSAAccept` conditions, UDP, a reused descriptor, one-byte socket options, the asynchronous resolver and cancelling it |
+| Searches, host browsing, private chat | `engine/SearchSessions.cpp`, `engine/BrowseSessions.cpp`, `engine/PrivateChats.cpp`, with `MatchObjects`, `QuerySearch`, `ManagedSearch`, `HostBrowser`, `ChatSession` | `test-sessions`, offline, against the whole engine: hits reach the right search, stop and "search more", the web remote's stop command, `Searches.dat` saved and loaded back, a browse taking files only while browsing, a chat's lines (by index) and user list |
+| The whole engine | every `shareaza/*.cpp` except the Windows-only files in `engine/windows-only.txt`, and `engine/*.cpp` | Links with no missing symbols. `shareaza-daemon` starts, runs and stops cleanly, and a second start reads back what the first saved |
 
 All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
 (with `-fno-sanitize=alignment`; see below).
 
-Two pieces are generated at configure time from upstream files, to avoid
-splitting them before their dependencies are ported:
-- **G2 wire format:** the first half of `G2Packet.cpp`. The second half, the protocol handlers, needs the network layer.
-- **Schema URIs:** the URI constants from `Schema.cpp`. The rest of that file needs interface icons.
-
 ## Layout
 
 - `compat/include/windows.h`, `winsock2.h`, `tchar.h`, `intrin.h`: Win32 types with Windows widths, plus time, memory, code pages and `printf` semantics.
+- `compat/src/winsock.cpp`: the Winsock event model, `WSAAccept` conditions and `WSAAsyncGetHostByName` (see Decisions).
 - `compat/include/compat/`:
   - `cstring.h`: CString.
   - `afxcore.h`: MFC core (exceptions, locks, CList/CArray/CMap, CWinThread).
   - `handles.h`: waitable HANDLEs.
-  - `afxfile.h`: CFile and a CArchive that is byte-compatible with MFC.
+  - `afxfile.h`: CFile and a CArchive that is byte-compatible with MFC; CStdioFile, CMemFile, CFileFind.
+  - `atlfile.h`: ATL's CAtlFile.
   - `atlcoll.h`: ATL collections.
   - `com.h`: minimal IUnknown, CComPtr, CAutoPtr, SEH shim.
   - `ole.h`: OLE Automation. Covers BSTR, VARIANT, SAFEARRAY and IDispatch; MFC's CCmdTarget interface maps (`BEGIN_INTERFACE_MAP`, `INTERFACE_PART`, `METHOD_PROLOGUE`); and ATL's CComBSTR, CComVariant and CComQIPtr.
@@ -66,7 +77,13 @@ splitting them before their dependencies are ported:
 - `tools/guard.py`: wraps Windows-interface code in an upstream file in `#ifdef _WIN32`, the same way every time.
 - `engine/ShellIcons.cpp`, `engine/ImageFile.cpp`: Linux versions of two interface classes that also carry engine data. `ShellIcons` provides MIME types, from the freedesktop MIME database. `CImageFile` keeps the archive format but has no image decoders.
 - `engine/SearchSessions.*`, `engine/BrowseSessions.*`, `engine/PrivateChats.*`: searches, host browses and private chats without windows (see Decisions).
-- `engine/ShareazaHostFiles.cpp`, `engine/ShareazaHostMessages.cpp`: the file helpers from `Shareaza.cpp` (`OnRename`, `DeleteFileEx` with the freedesktop Trash, delayed deletes) and `PostMainWndMessage`. These join the build once transfers are ported.
+- `engine/ShareazaHostFiles.cpp`, `engine/ShareazaHostMessages.cpp`: the file helpers from `Shareaza.cpp` (`OnRename`, `DeleteFileEx` with the freedesktop Trash, delayed deletes) and `PostMainWndMessage`.
+- `engine/ShareazaHostRun.cpp`: starting, running and stopping the engine (the engine's part of `InitInstance`, the main window's timer and `ExitInstance`).
+- `engine/HttpRequestCurl.cpp`: `CHttpRequest`'s transfer over libcurl.
+- `engine/TlsPlatform.h`, `engine/TlsLinux.cpp`: the TLS names without Schannel, and a TLS stand-in (see Decisions).
+- `engine/RegExpLinux.cpp`, `engine/FileExecutorLinux.cpp`: the RegExp library, and what Linux does in place of opening files and virus scans.
+- `engine/windows-only.txt`: the engine files the Linux build leaves out, read by CMake and `syntax-check.py`.
+- `daemon/main.cpp`: `shareaza-daemon`.
 
 ## Decisions
 
@@ -89,6 +106,15 @@ splitting them before their dependencies are ported:
 - **Folder IDs:** shared folders keep their GUID in the extended attribute `user.shareaza.guid`. On Windows it's the NTFS stream `folder:Shareaza.GUID`.
 - **Change notifications:** these use inotify, with a watch on every folder in the tree and on each new folder as it appears.
 - **CString through varargs:** MSVC accepts a CString passed straight to `Format`/`Message` because its CString is a single pointer. Clang rejects it, so each one found becomes `(LPCTSTR)str`, which is also correct on Windows.
+- **Sockets:** the engine's network threads sleep on a wakeup event and poll their sockets; Winsock sets the event when a selected socket has news (`WSAEventSelect`) and records what happened for `WSAEnumNetworkEvents`. One watcher thread does this with edge-triggered epoll: a new connection, data, room to write, a finished connect (with its error) and a hang-up become `FD_ACCEPT`, `FD_READ`, `FD_WRITE`, `FD_CONNECT` and `FD_CLOSE`. A connect started before its socket is selected still reports `FD_CONNECT`, and a closed descriptor's events never reach the socket that reuses its number. `WSAAccept` accepts, then asks the condition; a rejected caller is reset. `send` never raises SIGPIPE.
+- **Name resolution:** `WSAAsyncGetHostByName` resolves on a worker thread and writes a `HOSTENT` into the caller's buffer, then "posts" `WM_WINSOCK`. `CNetwork` takes those messages itself on Linux. A cancelled request never touches the buffer again.
+- **HTTP:** `CHttpRequest` (discovery services, trackers, web caches) uses libcurl in place of WinINet, keeping WinINet's behaviour where the engine depends on it: redirects followed, no caching, raw (not decoded) bodies, the content-length limit.
+- **TLS:** there is no TLS yet. `CTlsClient` has the same interface and refuses every session, so an `https` download source fails with a TLS error and other sources carry on. The certificate policy, the trust store and host-name checks are shared with Windows, and the Windows status codes are kept so the OpenSSL port can map onto them.
+- **Windows services left out:** Windows Firewall checks, the Windows UPnP services (the bundled miniupnpc, tier 0, is used), AMSI virus scans (a new file counts as clean), Shell property and EXE/MSI version metadata, and the update checker (it offers Windows installers). Opening a file (`CFileExecutor`) is the interface's job; the engine opens nothing itself.
+- **Libraries:** miniupnpc is built from the bundled 2.3.3 sources, as on Windows. SQLite comes from the system: the bundled copy is 3.20.1 (2017).
+- **Folders:** the read-only data (`Schemas`, `Data`, `Remote`) is in `$SHAREAZA_DATA_DIR`, else next to the program. The engine's own files are in `$XDG_DATA_HOME/Shareaza`, next to the incomplete downloads.
+- **Code pages and host names:** `MultiByteToWideChar` decodes code pages other than UTF-8 and Windows-1252 with iconv (CHM files name theirs). `IdnToAscii` uses libidn2.
+- **Messages without strings:** until the string table is ported, a message logged from a string ID shows as `[message 16236]` rather than nothing.
 - **COM:** objects work in process through their C++ interfaces, with MFC's interface maps reproduced. There is no COM runtime or type library, so late-bound `IDispatch::Invoke` returns `E_NOTIMPL`, `CoCreateInstance` fails, and there are no plugins. `OLECHAR` is `wchar_t`, so BSTRs are UTF-32; they never leave the process.
 
 ## Pre-existing upstream bugs found (worth fixing for Windows too)
@@ -98,18 +124,15 @@ splitting them before their dependencies are ported:
 - `HashLib/TigerTree.cpp`: unaligned `uint64` loads. Fine on x86, but undefined behaviour and a crash risk on ARM.
 - `Hashes/CheckingPolicies.hpp`: default arguments call a member function, which is not valid C++.
 - Missing `typename` keywords, include case mismatches, and backslashes in `#include` paths.
+- `Shareaza.cpp`: `TimeFromString` rejects any field that is all zeros ("2002-04-30T08:00Z" fails on its minutes). The Linux version accepts them.
+- `Hashes/ValidationPolicies.hpp`: calls a member of a dependent base class without `this->`.
 
 ## Remaining work
 
-Run `linux/tools/syntax-check.py` for current numbers. After the search,
-browse and chat milestone, 113 of the 150 engine files compile cleanly; the
-others stop on:
+All 151 engine files compile and the engine links. What is left:
 
-1. **Network I/O:** `WSAEventSelect`, `WSAAsyncGetHostByName` and `WSAAccept` conditions need replacing with an epoll/poll event layer and a resolver thread. This is the largest and riskiest part.
-   - Files affected: `Handshakes`, `Handshake`, `Datagrams`, `Connection`, `ChatCore`, `Network`, the neighbour and transfer classes.
-   - With it, the search, browse and chat sessions can link and get tests, and the host needs a main loop (the Windows message loop and window timers): `SearchSessions.OnRun()` and saving searches.
-2. **TLS:** SChannel and wincrypt (`TlsClient`, `TlsVerify`, `TlsPolicy`) need moving to OpenSSL.
-3. **HTTP client:** WinINet (`HttpRequest`, `DiscoveryServices`, `VersionChecker`) needs moving to libcurl.
-4. **UPnP:** Windows UPnP COM is replaced by the bundled miniupnpc. Windows Firewall and AMSI integration are dropped.
-5. **Resources:** the string table and embedded HTML from `Shareaza.rc`. `LoadString` returns nothing yet, so log messages built from string IDs are empty.
-6. **Metadata plugins (COM):** to be replaced by native libraries later. Until then, the built-in extractors still run, and nothing decodes images (no thumbnails or previews).
+1. **TLS:** move `CTlsClient` and the certificate checks (`VerifyServerCertificate`, `CertFingerprintSha256`) to OpenSSL, mapping its verification errors onto the Windows status codes.
+2. **Resources:** the string table and embedded HTML from `Shareaza.rc`. `LoadString` returns nothing yet, so log messages built from string IDs show only their number, and the web remote's pages are missing.
+3. **On the network:** run the daemon against the real networks and drive it from Shareaza-Qt through the web remote. So far the network layer is tested over loopback only.
+4. **Metadata plugins (COM):** to be replaced by native libraries later. Until then, the built-in extractors still run, and nothing decodes images (no thumbnails or previews).
+5. **Smaller gaps:** GeoIP country lookups, opening files from the web remote, and a Linux update check.

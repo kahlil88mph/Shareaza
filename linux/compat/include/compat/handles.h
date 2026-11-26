@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include <type_traits>
+
 #include <windows.h>
 #include <atomic>
 #include <functional>
@@ -55,6 +57,15 @@ public:
 	virtual ~KernelObject();
 	void AddRef() { ++m_nRef; }
 	void Release() { if ( --m_nRef == 0 ) delete this; }
+	// A reference, unless the last one is already gone (the object is being destroyed)
+	bool TryAddRef()
+	{
+		int n = m_nRef.load();
+		while ( n > 0 )
+			if ( m_nRef.compare_exchange_weak( n, n + 1 ) )
+				return true;
+		return false;
+	}
 	// Called with the global wait lock held.
 	virtual bool IsSignalled() const = 0;
 	virtual void Acquire() {}	// a satisfied wait consumes the signal (auto-reset events)
@@ -84,6 +95,9 @@ public:
 
 void SetEventState(EventObject* p, bool bSignalled, bool bPulse = false);
 KernelObject* FromHandle(HANDLE h);
+// The object with a reference the caller releases: a wait keeps what it waits
+// on alive while another thread closes the handle, as Windows does.
+KernelObject* ReferenceHandle(HANDLE h);
 
 // Start a thread running fn; returns its handle (released by CloseHandle).
 HANDLE StartThread(std::function< DWORD() > fn, bool bSuspended, DWORD* pnThreadID);
@@ -164,6 +178,16 @@ HANDLE CreateFileW(LPCWSTR pszFileName, DWORD dwDesiredAccess, DWORD dwShareMode
 BOOL ReadFile(HANDLE h, LPVOID pBuffer, DWORD nToRead, LPDWORD pnRead, LPOVERLAPPED pOverlapped);
 BOOL WriteFile(HANDLE h, LPCVOID pBuffer, DWORD nToWrite, LPDWORD pnWritten, LPOVERLAPPED pOverlapped);
 DWORD SetFilePointer(HANDLE h, LONG lDistance, PLONG plDistanceHigh, DWORD dwMoveMethod);
+// Engine code casts the high part to long* (32-bit on Windows, 64-bit here).
+// A template, so NULL still picks the PLONG version.
+template < typename L, typename = typename std::enable_if< std::is_same< L, long >::value >::type >
+inline DWORD SetFilePointer(HANDLE h, LONG lDistance, L* plDistanceHigh, DWORD dwMoveMethod)
+{
+	LONG nHigh = plDistanceHigh ? (LONG)*plDistanceHigh : 0;
+	const DWORD r = SetFilePointer( h, lDistance, plDistanceHigh ? &nHigh : (PLONG)NULL, dwMoveMethod );
+	if ( plDistanceHigh ) *plDistanceHigh = nHigh;
+	return r;
+}
 BOOL SetFilePointerEx(HANDLE h, LARGE_INTEGER liDistance, PLARGE_INTEGER pliNew, DWORD dwMoveMethod);
 DWORD GetFileSize(HANDLE h, LPDWORD pnSizeHigh);
 BOOL GetFileSizeEx(HANDLE h, PLARGE_INTEGER pSize);
@@ -193,3 +217,16 @@ HANDLE FindFirstChangeNotificationW(LPCWSTR pszPath, BOOL bWatchSubtree, DWORD d
 BOOL FindNextChangeNotification(HANDLE h);
 BOOL FindCloseChangeNotification(HANDLE h);
 #define FindFirstChangeNotification FindFirstChangeNotificationW
+
+// ---------------------------------------------------------------------------
+// Slim reader/writer locks over pthread rwlocks (no destroy needed: glibc's
+// rwlock holds no resources).
+typedef struct _SRWLOCK { pthread_rwlock_t l; } SRWLOCK, *PSRWLOCK;
+#define SRWLOCK_INIT { PTHREAD_RWLOCK_INITIALIZER }
+inline void InitializeSRWLock(PSRWLOCK p) { pthread_rwlock_init( &p->l, NULL ); }
+inline void AcquireSRWLockShared(PSRWLOCK p) { pthread_rwlock_rdlock( &p->l ); }
+inline void ReleaseSRWLockShared(PSRWLOCK p) { pthread_rwlock_unlock( &p->l ); }
+inline void AcquireSRWLockExclusive(PSRWLOCK p) { pthread_rwlock_wrlock( &p->l ); }
+inline void ReleaseSRWLockExclusive(PSRWLOCK p) { pthread_rwlock_unlock( &p->l ); }
+inline BOOLEAN TryAcquireSRWLockExclusive(PSRWLOCK p) { return pthread_rwlock_trywrlock( &p->l ) == 0; }
+inline BOOLEAN TryAcquireSRWLockShared(PSRWLOCK p) { return pthread_rwlock_tryrdlock( &p->l ) == 0; }

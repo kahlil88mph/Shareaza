@@ -101,7 +101,12 @@ extern "C"
 
 	int dht_random_bytes(void *buf, size_t size)
 	{
+#ifdef _WIN32
 		return CryptGenRandom( theApp.m_hCryptProv, (DWORD)size, (BYTE*)buf ) ? 0 : -1;
+#else
+		compat::RandomBytes( buf, size );
+		return 0;
+#endif
 	}
 
 	int dht_sendto(int /*s*/, const void *buf, int len, int /*flags*/, const struct sockaddr *to, int tolen)

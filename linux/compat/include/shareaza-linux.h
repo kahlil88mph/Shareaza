@@ -17,7 +17,14 @@
 #include <compat/com.h>
 #include <compat/ole.h>
 #include <compat/afxfile.h>
+#include <compat/atlfile.h>
 #include <compat/afxgui.h>
 
 #include <cmath>
 #include <tchar.h>
+
+// MSVC's checked iterators: a plain pointer here (std::copy into an array).
+namespace stdext {
+	template < typename T >
+	inline T* make_checked_array_iterator(T* p, size_t /*nSize*/, size_t nIndex = 0) { return p + nIndex; }
+}

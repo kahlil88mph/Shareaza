@@ -64,6 +64,14 @@ KernelObject* FromHandle(HANDLE h)
 	return Live().count( p ) ? p : NULL;
 }
 
+KernelObject* ReferenceHandle(HANDLE h)
+{
+	if ( ! h || h == INVALID_HANDLE_VALUE ) return NULL;
+	KernelObject* p = static_cast< KernelObject* >( h );
+	std::lock_guard< std::mutex > l( LiveLock() );
+	return ( Live().count( p ) && p->TryAddRef() ) ? p : NULL;
+}
+
 void SetEventState(EventObject* p, bool bSignalled, bool bPulse)
 {
 	{
@@ -213,15 +221,23 @@ DWORD WaitForMultipleObjects(DWORD nCount, const HANDLE* pHandles, BOOL bWaitAll
 		SetLastError( ERROR_INVALID_PARAMETER );
 		return WAIT_FAILED;
 	}
-	std::vector< compat::KernelObject* > oObjects( nCount );
+	// Referenced for the whole wait, released after the wait lock (declared later) is dropped
+	struct References
+	{
+		std::vector< compat::KernelObject* > v;
+		~References() { for ( compat::KernelObject* p : v ) p->Release(); }
+	} oReferences;
+	std::vector< compat::KernelObject* >& oObjects = oReferences.v;
+	oObjects.reserve( nCount );
 	for ( DWORD i = 0; i < nCount; ++i )
 	{
-		oObjects[ i ] = compat::FromHandle( pHandles[ i ] );
-		if ( ! oObjects[ i ] )
+		compat::KernelObject* p = compat::ReferenceHandle( pHandles[ i ] );
+		if ( ! p )
 		{
 			SetLastError( ERROR_INVALID_HANDLE );
 			return WAIT_FAILED;
 		}
+		oObjects.push_back( p );
 	}
 	DWORD nResult = WAIT_TIMEOUT;
 	auto ready = [&]() -> bool
@@ -276,11 +292,18 @@ DWORD MsgWaitForMultipleObjectsEx(DWORD nCount, const HANDLE* pHandles, DWORD dw
 
 BOOL GetExitCodeThread(HANDLE h, LPDWORD pnExitCode)
 {
-	compat::ThreadObject* p = dynamic_cast< compat::ThreadObject* >( compat::FromHandle( h ) );
-	if ( ! p || ! pnExitCode ) return FALSE;
-	std::lock_guard< std::mutex > l( compat::WaitLock() );
-	*pnExitCode = p->m_nExitCode;
-	return TRUE;
+	compat::KernelObject* pObject = compat::ReferenceHandle( h );
+	compat::ThreadObject* p = dynamic_cast< compat::ThreadObject* >( pObject );
+	BOOL bResult = FALSE;
+	if ( p && pnExitCode )
+	{
+		std::lock_guard< std::mutex > l( compat::WaitLock() );
+		*pnExitCode = p->m_nExitCode;
+		bResult = TRUE;
+	}
+	if ( pObject )
+		pObject->Release();
+	return bResult;
 }
 
 // Linux thread priorities need privileges to raise; the engine's are hints.

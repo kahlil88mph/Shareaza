@@ -1,0 +1,61 @@
+# Engine sources (shareaza/*.cpp) that the Linux build leaves out, as
+# regular-expression prefixes of the file name, one per line. Read by
+# linux/CMakeLists.txt and linux/tools/syntax-check.py.
+
+# The Windows interface: replaced by Shareaza-Qt, not ported
+Ctrl
+Wnd
+Dlg
+Page
+Skin
+Window
+CoolMenu
+CoolInterface
+LiveList
+RichDocument
+RichElement
+RichView
+RichFragment
+Flags
+Colors
+Plugins
+WizardSheet
+FontManager
+Graph
+AutocompleteEdit
+ComboListCtrl
+Emoticons
+ShareazaDataSource
+DDEServer
+IEProtocol
+Scheduler
+Splash
+
+# The Windows application around the engine: setup wizard, plugin automation
+# object, chat and menu windows, interface helpers
+Wizard
+Application\.
+Shareaza\.cpp
+ChatWindows
+ComMenu
+ComToolbar
+FragmentBar
+MetaList
+ImageServices
+WindowManager
+BitziDownloader
+FileExecutor
+
+# Replaced by linux/engine: images (ImageFile.cpp), shell icons
+# (ShellIcons.cpp), the registry (Registry.cpp), Schannel (TlsLinux.cpp)
+ImageFile
+ShellIcons
+Registry\.cpp
+TlsClient\.cpp
+
+# Windows services Linux does without: UPnP over COM (MiniUPnP.cpp uses
+# miniupnpc instead), Windows Firewall, AMSI virus scanning
+UPnPFinder
+UPnPNAT
+Firewall
+AntiVirus

@@ -125,6 +125,31 @@ public:
 	CString m_strFileName;
 };
 
+// MFC's TRY/CATCH macros. The caught exception is deleted when its CATCH
+// block ends (also on return or throw from it), as MFC does; THROW_LAST
+// passes it on instead.
+namespace compat {
+	class CExceptionDeleter
+	{
+	public:
+		explicit CExceptionDeleter(CException* p) : m_p( p ) {}
+		~CExceptionDeleter() { if ( m_p ) m_p->Delete(); }
+		void Release() { m_p = NULL; }
+	private:
+		CException* m_p;
+		CExceptionDeleter(const CExceptionDeleter&);
+		CExceptionDeleter& operator=(const CExceptionDeleter&);
+	};
+}
+#define TRY { try {
+#define CATCH(class_name, e) } catch ( class_name* e ) { compat::CExceptionDeleter compat_oCaught( e );
+#define AND_CATCH(class_name, e) } catch ( class_name* e ) { compat::CExceptionDeleter compat_oCaught( e );
+#define CATCH_ALL(e) } catch ( CException* e ) { compat::CExceptionDeleter compat_oCaught( e );
+#define AND_CATCH_ALL(e) CATCH_ALL(e)
+#define END_CATCH } }
+#define END_CATCH_ALL } }
+#define THROW_LAST() { compat_oCaught.Release(); throw; }
+
 [[noreturn]] inline void AfxThrowMemoryException() { throw new CMemoryException(); }
 [[noreturn]] inline void AfxThrowNotSupportedException() { throw new CNotSupportedException(); }
 [[noreturn]] inline void AfxThrowInvalidArgException() { throw new CInvalidArgException(); }

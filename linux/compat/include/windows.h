@@ -321,6 +321,7 @@ void  SetLastError(DWORD dwError);
 #define ERROR_FILE_EXISTS         80u
 #define ERROR_INVALID_PARAMETER   87u
 #define ERROR_INSUFFICIENT_BUFFER 122u
+#define ERROR_INVALID_NAME        123u
 #define ERROR_ALREADY_EXISTS      183u
 #define ERROR_MORE_DATA           234u
 #define ERROR_INVALID_FLAGS       1004u
@@ -333,6 +334,7 @@ void  SetLastError(DWORD dwError);
 #define ERROR_CANCELLED           1223u
 #define ERROR_TIMEOUT             1460u
 #define ERROR_NOT_SUPPORTED       50u
+#define ERROR_INVALID_ADDRESS     487u
 
 // ---------------------------------------------------------------------------
 // Time
@@ -612,3 +614,107 @@ inline SHORT GetKeyState(int) { return 0; }
 #define FILE_ATTRIBUTE_TEMPORARY  0x00000100u
 #define FILE_ATTRIBUTE_REPARSE_POINT 0x00000400u
 #define FILE_ATTRIBUTE_NOT_CONTENT_INDEXED 0x00002000u
+
+// ---------------------------------------------------------------------------
+// System information and memory
+
+typedef struct _SYSTEM_INFO {
+	WORD      wProcessorArchitecture;
+	WORD      wReserved;
+	DWORD     dwPageSize;
+	LPVOID    lpMinimumApplicationAddress;
+	LPVOID    lpMaximumApplicationAddress;
+	DWORD_PTR dwActiveProcessorMask;
+	DWORD     dwNumberOfProcessors;
+	DWORD     dwProcessorType;
+	DWORD     dwAllocationGranularity;
+	WORD      wProcessorLevel;
+	WORD      wProcessorRevision;
+} SYSTEM_INFO, *LPSYSTEM_INFO;
+void GetSystemInfo(LPSYSTEM_INFO lpSystemInfo);	// processors online, page size
+
+typedef struct _MEMORYSTATUSEX {
+	DWORD     dwLength;
+	DWORD     dwMemoryLoad;
+	ULONGLONG ullTotalPhys;
+	ULONGLONG ullAvailPhys;
+	ULONGLONG ullTotalPageFile;
+	ULONGLONG ullAvailPageFile;
+	ULONGLONG ullTotalVirtual;
+	ULONGLONG ullAvailVirtual;
+	ULONGLONG ullAvailExtendedVirtual;
+} MEMORYSTATUSEX, *LPMEMORYSTATUSEX;
+BOOL GlobalMemoryStatusEx(LPMEMORYSTATUSEX lpBuffer);	// from /proc/meminfo (MemAvailable)
+
+// VirtualAlloc over mmap: committed, zeroed, page-aligned memory.
+#define MEM_COMMIT     0x00001000u
+#define MEM_RESERVE    0x00002000u
+#define MEM_DECOMMIT   0x00004000u
+#define MEM_RELEASE    0x00008000u
+#define PAGE_NOACCESS  0x01u
+#define PAGE_READONLY  0x02u
+#define PAGE_READWRITE 0x04u
+LPVOID VirtualAlloc(LPVOID lpAddress, SIZE_T dwSize, DWORD flAllocationType, DWORD flProtect);
+BOOL   VirtualFree(LPVOID lpAddress, SIZE_T dwSize, DWORD dwFreeType);	// MEM_RELEASE of a whole block
+
+// Background mode for SetThreadPriority (I/O priority on Windows): accepted
+// and ignored.
+#define THREAD_MODE_BACKGROUND_BEGIN 0x00010000
+#define THREAD_MODE_BACKGROUND_END   0x00020000
+
+// Keeping the system awake (SetThreadExecutionState): there is no portable
+// equivalent; the call succeeds and does nothing.
+typedef DWORD EXECUTION_STATE;
+#define ES_SYSTEM_REQUIRED  0x00000001u
+#define ES_DISPLAY_REQUIRED 0x00000002u
+#define ES_AWAYMODE_REQUIRED 0x00000040u
+#define ES_CONTINUOUS       0x80000000u
+inline EXECUTION_STATE SetThreadExecutionState(EXECUTION_STATE es) { return es; }
+
+// Colour components of a COLORREF
+#define GetRValue(rgb) ((BYTE)(rgb))
+#define GetGValue(rgb) ((BYTE)(((WORD)(rgb)) >> 8))
+#define GetBValue(rgb) ((BYTE)((rgb) >> 16))
+
+// CT_CTYPE3: no classification
+#define C3_NOTAPPLICABLE 0x0000
+
+#define WM_CLOSE 0x0010
+
+// Internationalised domain names: the A-label ("xn--") form, by IDNA2008
+// with UTS #46 processing (libidn2), as Windows 8 and later do. Returns the
+// characters written (or needed, with cchASCIIChar 0), 0 on failure.
+int IdnToAscii(DWORD dwFlags, LPCWSTR lpUnicodeCharStr, int cchUnicodeChar, LPWSTR lpASCIICharStr, int cchASCIIChar);
+
+// ---------------------------------------------------------------------------
+// Locales: only what the engine asks for, the ANSI code page of a language
+// (a CHM file names the LCID it was compiled with).
+
+typedef DWORD LCTYPE;
+#define LCID_INSTALLED 0x00000001
+#define LCID_SUPPORTED 0x00000002
+#define LOCALE_IDEFAULTANSICODEPAGE 0x00001004
+BOOL IsValidLocale(LCID Locale, DWORD dwFlags);	// a known primary language
+int  GetLocaleInfoW(LCID Locale, LCTYPE LCType, LPWSTR lpLCData, int cchData);	// LOCALE_IDEFAULTANSICODEPAGE only
+#define GetLocaleInfo GetLocaleInfoW
+
+#define ANSI_CHARSET        0
+#define DEFAULT_CHARSET     1
+#define SHIFTJIS_CHARSET    128
+#define HANGUL_CHARSET      129
+#define GB2312_CHARSET      134
+#define CHINESEBIG5_CHARSET 136
+#define GREEK_CHARSET       161
+#define TURKISH_CHARSET     162
+#define VIETNAMESE_CHARSET  163
+#define HEBREW_CHARSET      177
+#define ARABIC_CHARSET      178
+#define BALTIC_CHARSET      186
+#define RUSSIAN_CHARSET     204
+#define THAI_CHARSET        222
+#define EASTEUROPE_CHARSET  238
+typedef struct tagFONTSIGNATURE { DWORD fsUsb[ 4 ]; DWORD fsCsb[ 2 ]; } FONTSIGNATURE;
+typedef struct tagCHARSETINFO { UINT ciCharset; UINT ciACP; FONTSIGNATURE fs; } CHARSETINFO, *LPCHARSETINFO;
+#define TCI_SRCCHARSET  1
+#define TCI_SRCCODEPAGE 2
+BOOL TranslateCharsetInfo(DWORD* lpSrc, LPCHARSETINFO lpCs, DWORD dwFlags);	// the ANSI code pages

@@ -272,10 +272,12 @@ public:
 	// Safe way to receive UDP data
 	static int RecvFrom(SOCKET s, char* buf, int len, SOCKADDR_IN* pFrom);
 	static int RecvFrom(SOCKET s, char* buf, int len, SOCKADDR_IN6* pFrom);
+#ifdef _WIN32
 	// Safe way to call InternetOpen
 	static HINTERNET InternetOpen();
 	// Safe way to call InternetOpenUrl
 	static HINTERNET InternetOpenUrl(HINTERNET hInternet, LPCWSTR lpszUrl, LPCWSTR lpszHeaders, DWORD dwHeadersLength, DWORD dwFlags);
+#endif // _WIN32 (Linux: CHttpRequest uses libcurl, not WinINet)
 	// Safe way to call WSACleanup
 	static void Cleanup();
 

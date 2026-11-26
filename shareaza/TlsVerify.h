@@ -26,6 +26,7 @@
 
 #pragma once
 
+#ifdef _WIN32
 #ifndef SECURITY_WIN32
 #define SECURITY_WIN32
 #endif
@@ -33,6 +34,9 @@
 #include <windows.h>
 #include <wincrypt.h>
 #include <sspi.h>
+#else
+#include "../linux/engine/TlsPlatform.h"	// the same names without wincrypt
+#endif // _WIN32
 
 #include <set>
 #include <string>

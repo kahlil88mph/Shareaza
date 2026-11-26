@@ -325,6 +325,13 @@ UINT CArchive::Read(void* lpBuf, UINT nMax)
 	return nDone;
 }
 
+BOOL CArchive::IsBufferEmpty() const
+{
+	if ( ! m_bLoading || m_nPos < m_nLen )
+		return ! m_bLoading;
+	return m_pFile->GetPosition() >= m_pFile->GetLength();
+}
+
 void CArchive::Fill(void* p, UINT n)
 {
 	if ( Read( p, n ) != n )
@@ -1054,4 +1061,155 @@ BOOL PASCAL CFile::GetStatus(LPCTSTR pszFileName, CFileStatus& rStatus)
 	const std::string s = compat::ToNativePath( pszFileName );
 	if ( ::stat( s.c_str(), &st ) != 0 ) return FALSE;
 	return StatusFromStat( st, s, pszFileName, rStatus );
+}
+
+// ---------------------------------------------------------------------------
+// CStdioFile
+
+BOOL CStdioFile::ReadString(CString& rString)
+{
+	std::string sLine;
+	bool bAny = false;
+	for ( ;; )
+	{
+		if ( m_nPos == m_oBuffer.size() )
+		{
+			m_oBuffer.resize( 4096 );
+			const UINT n = CFile::Read( m_oBuffer.data(), (UINT)m_oBuffer.size() );
+			m_oBuffer.resize( n );
+			m_nPos = 0;
+			if ( ! n )
+				break;
+		}
+		const BYTE c = m_oBuffer[ m_nPos++ ];
+		bAny = true;
+		if ( c == '\n' )
+			break;
+		sLine.push_back( (char)c );
+	}
+	if ( ! bAny )
+	{
+		rString.Empty();
+		return FALSE;
+	}
+	if ( ! sLine.empty() && sLine.back() == '\r' )
+		sLine.pop_back();
+	rString = CString( CA2W( sLine.c_str(), CP_ACP ) );
+	return TRUE;
+}
+
+void CStdioFile::WriteString(LPCTSTR psz)
+{
+	CW2A sText( psz, CP_ACP );
+	CFile::Write( (const char*)sText, (UINT)strlen( sText ) );
+}
+
+UINT CStdioFile::Read(void* lpBuf, UINT nCount)
+{
+	BYTE* p = static_cast< BYTE* >( lpBuf );
+	UINT nDone = 0;
+	while ( nDone < nCount && m_nPos < m_oBuffer.size() )
+		p[ nDone++ ] = m_oBuffer[ m_nPos++ ];
+	if ( nDone < nCount )
+		nDone += CFile::Read( p + nDone, nCount - nDone );
+	return nDone;
+}
+
+ULONGLONG CStdioFile::Seek(LONGLONG lOff, UINT nFrom)
+{
+	if ( nFrom == current )
+		lOff -= (LONGLONG)( m_oBuffer.size() - m_nPos );
+	m_oBuffer.clear();
+	m_nPos = 0;
+	return CFile::Seek( lOff, nFrom );
+}
+
+ULONGLONG CStdioFile::GetPosition() const
+{
+	return CFile::GetPosition() - ( m_oBuffer.size() - m_nPos );
+}
+
+// ---------------------------------------------------------------------------
+// CMemFile
+
+UINT CMemFile::Read(void* lpBuf, UINT nCount)
+{
+	if ( m_nPosition >= m_oData.size() )
+		return 0;
+	const size_t n = std::min( (size_t)nCount, m_oData.size() - m_nPosition );
+	memcpy( lpBuf, m_oData.data() + m_nPosition, n );
+	m_nPosition += n;
+	return (UINT)n;
+}
+
+void CMemFile::Write(const void* lpBuf, UINT nCount)
+{
+	if ( m_nPosition + nCount > m_oData.size() )
+		m_oData.resize( m_nPosition + nCount );
+	if ( nCount )
+		memcpy( m_oData.data() + m_nPosition, lpBuf, nCount );
+	m_nPosition += nCount;
+}
+
+ULONGLONG CMemFile::Seek(LONGLONG lOff, UINT nFrom)
+{
+	LONGLONG nBase = 0;
+	if ( nFrom == current ) nBase = (LONGLONG)m_nPosition;
+	else if ( nFrom == end ) nBase = (LONGLONG)m_oData.size();
+	const LONGLONG nNew = nBase + lOff;
+	if ( nNew < 0 )
+		AfxThrowFileException( CFileException::badSeek, -1, m_strFileName );
+	m_nPosition = (size_t)nNew;		// past the end is allowed: a write fills the gap
+	return m_nPosition;
+}
+
+void CMemFile::SetLength(ULONGLONG dwNewLen)
+{
+	m_oData.resize( (size_t)dwNewLen );
+	if ( m_nPosition > m_oData.size() )
+		m_nPosition = m_oData.size();
+}
+
+// ---------------------------------------------------------------------------
+// CFileFind
+
+CFileFind::CFileFind()
+	: m_hFind( INVALID_HANDLE_VALUE )
+	, m_oFound()
+	, m_oNext()
+	, m_bNext( false )
+{
+}
+
+BOOL CFileFind::FindFile(LPCTSTR pstrName, DWORD)
+{
+	Close();
+	CString sPattern = pstrName ? pstrName : _T("*.*");
+	const int nSlash = sPattern.ReverseFind( _T('\\') );
+	m_sRoot = nSlash >= 0 ? sPattern.Left( nSlash + 1 ) : CString();
+	m_hFind = ::FindFirstFileW( sPattern, &m_oNext );
+	m_bNext = ( m_hFind != INVALID_HANDLE_VALUE );
+	return m_bNext;
+}
+
+BOOL CFileFind::FindNextFile()
+{
+	if ( ! m_bNext )
+		return FALSE;
+	m_oFound = m_oNext;
+	m_bNext = ::FindNextFileW( m_hFind, &m_oNext ) != FALSE;
+	return m_bNext;
+}
+
+void CFileFind::Close()
+{
+	if ( m_hFind != INVALID_HANDLE_VALUE )
+		::FindClose( m_hFind );
+	m_hFind = INVALID_HANDLE_VALUE;
+	m_bNext = false;
+}
+
+BOOL CFileFind::IsDots() const
+{
+	return IsDirectory() && ( wcscmp( m_oFound.cFileName, L"." ) == 0 || wcscmp( m_oFound.cFileName, L".." ) == 0 );
 }

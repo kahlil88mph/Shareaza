@@ -126,6 +126,7 @@ set_nonblocking(int fd, int nonblocking)
 
 #endif
 
+#ifdef _WIN32
 #if !defined(gettimeofday)	// Define gettimeofday() undefined in Win32
 
 struct timeval64 {
@@ -164,6 +165,9 @@ gettimeofday(struct timeval64 *tv, struct timezone *tz)
     return 0;
 }
 
+#endif
+#else
+#define timeval64 timeval	/* POSIX has gettimeofday */
 #endif
 
 /* We set sin_family to 0 to mark unused slots. */

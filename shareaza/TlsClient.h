@@ -25,6 +25,7 @@
 
 #pragma once
 
+#ifdef _WIN32
 #ifndef SECURITY_WIN32
 #define SECURITY_WIN32
 #endif
@@ -33,6 +34,9 @@
 #include <wincrypt.h>
 #include <sspi.h>
 #include <schannel.h>
+#else
+#include "../linux/engine/TlsPlatform.h"	// the same names without Schannel
+#endif // _WIN32
 
 #include <string>
 #include <vector>
@@ -156,19 +160,24 @@ private:
 	std::wstring			m_sHost;
 	State					m_nState;
 	SECURITY_STATUS			m_nStatus;
+#ifdef _WIN32
 	CredHandle				m_hCred;
 	CtxtHandle				m_hContext;
+#endif // _WIN32
 	std::vector<BYTE>		m_oIn;			// received bytes not yet consumed by Schannel
 	PCCERT_CONTEXT			m_pPeerCert;
 	DWORD					m_nProtocol;	// SP_PROT_* from SECPKG_ATTR_CONNECTION_INFO
 	DWORD					m_nCipherProtocol;	// wire version from SECPKG_ATTR_CIPHER_INFO, or 0
+#ifdef _WIN32
 	SecPkgContext_StreamSizes	m_oSizes;
+#endif // _WIN32
 	bool					m_bAccepted;
 	bool					m_bShutdown;
 	ULONG					m_nPostHandshake;
 
 	TlsResult	Fail(SECURITY_STATUS nStatus);
 	TlsResult	Establish();
+#ifdef _WIN32
 	bool		QueryStreamSizes();
 	// Runs InitializeSecurityContextW over m_oIn until it needs more input
 	// (NeedMore), completes (Done) or fails. bCallOnEmpty calls it once even
@@ -178,6 +187,7 @@ private:
 	// NeedMore once only a partial record (or nothing) is left.
 	TlsResult	DecryptBuffered(std::vector<BYTE>& oPlain, std::vector<BYTE>& oSend);
 	SEC_WCHAR*	TargetName() const;
+#endif // _WIN32
 
 	CTlsClient(const CTlsClient&) = delete;
 	CTlsClient& operator=(const CTlsClient&) = delete;

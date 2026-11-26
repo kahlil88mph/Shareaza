@@ -1213,6 +1213,7 @@ int CQueryHashTable::GetPercent() const
 	return m_nCount * 100 / m_nHash;
 }
 
+#ifdef _WIN32
 void CQueryHashTable::Draw(HDC hDC, const RECT* pRC)
 {
 	if ( !m_pHash )
@@ -1229,3 +1230,4 @@ void CQueryHashTable::Draw(HDC hDC, const RECT* pRC)
 	DeleteDC( hMemDC );
 	DeleteObject( hBmp );
 }
+#endif // _WIN32

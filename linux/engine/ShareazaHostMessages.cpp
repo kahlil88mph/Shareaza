@@ -43,3 +43,13 @@ BOOL PostMainWndMessage(UINT nMsg, WPARAM wParam, LPARAM lParam)
 	FreePayload( nMsg, wParam, lParam );
 	return FALSE;
 }
+
+BOOL CShareazaApp::OpenTorrent(LPCTSTR lpszFileName, BOOL bDoIt)
+{
+	if ( ! bDoIt )
+		return TRUE;
+	const size_t nLen = _tcslen( lpszFileName ) + 1;
+	TCHAR* pszPath = new TCHAR[ nLen ];
+	_tcscpy_s( pszPath, nLen, lpszFileName );
+	return PostMainWndMessage( WM_TORRENT, (WPARAM)pszPath );	// frees the copy when nobody takes it
+}

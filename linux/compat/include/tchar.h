@@ -107,8 +107,12 @@ inline int compat_strcat_s(wchar_t* d, size_t n, const wchar_t* s) { return comp
 #define swprintf_s  _snwprintf
 #define _sntprintf_s(b, n, c, ...) _snwprintf( b, n, __VA_ARGS__ )
 int compat_sprintf_s(char* buf, size_t n, const char* fmt, ...);
+// The array form infers the size, as MSVC's template overload does.
+template < size_t N, typename... A >
+inline int compat_sprintf_s(char (&buf)[ N ], const char* fmt, A... args) { return compat_sprintf_s( buf, N, fmt, args... ); }
 int compat_sscanf(const char* buf, const char* fmt, ...);
 #define sprintf_s compat_sprintf_s
+#define _tcsclen wcslen	// characters, not bytes (as in the Unicode build)
 #define sscanf_s  compat_sscanf
 inline int gmtime_s(struct tm* r, const time_t* t) { return gmtime_r( t, r ) ? 0 : 22; }
 inline int localtime_s(struct tm* r, const time_t* t) { return localtime_r( t, r ) ? 0 : 22; }

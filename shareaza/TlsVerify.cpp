@@ -21,9 +21,11 @@
 
 // CERT_CHAIN_PARA has dwUrlRetrievalTimeout only with this defined, so it
 // comes before the first wincrypt.h.
+#ifdef _WIN32
 #define CERT_CHAIN_PARA_HAS_EXTRA_FIELDS
 #include <windows.h>
 #include <wincrypt.h>
+#endif // _WIN32
 
 #include "TlsVerify.h"
 
@@ -34,9 +36,11 @@ namespace
 	// Revocation is checked for every certificate but the root, as Schannel
 	// does. The time limit covers all the chain's URL retrievals together,
 	// so an unreachable revocation server cannot block for long.
+#ifdef _WIN32
 	const DWORD TLS_CHAIN_FLAGS = CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT |
 		CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT;
 	const DWORD TLS_URL_RETRIEVAL_TIMEOUT_MS = 10000;
+#endif // _WIN32
 
 	const size_t TLS_FINGERPRINT_LENGTH = 64;	// hex digits of a SHA-256 hash
 	const LONGLONG TLS_TRUST_MAX_FILE = 4 * 1024 * 1024;
@@ -108,6 +112,7 @@ namespace
 		return true;
 	}
 
+#ifdef _WIN32
 	// The certificate problem a CertVerifyCertificateChainPolicy error
 	// reports. Never None: an error this code does not know is Other.
 	TlsCertProblem ProblemFromPolicyError(DWORD nError)
@@ -158,6 +163,8 @@ namespace
 	}
 
 	// Parses one line of the trust store file, without its line end.
+#endif // _WIN32
+
 	bool ParseTrustLine(const std::string& sLine, TlsEntry& oEntry)
 	{
 		const size_t nTab = sLine.find( '\t' );
@@ -173,6 +180,7 @@ namespace
 	}
 }
 
+#ifdef _WIN32
 TlsCertProblem VerifyServerCertificate(PCCERT_CONTEXT pCert, const std::wstring& sHost)
 {
 	if ( pCert == NULL || sHost.empty() )
@@ -202,6 +210,7 @@ TlsCertProblem VerifyServerCertificate(PCCERT_CONTEXT pCert, const std::wstring&
 	CertFreeCertificateChain( pChain );
 	return nProblem;
 }
+#endif // _WIN32 (Linux: linux/engine/TlsLinux.cpp)
 
 TlsVerdict DecideTlsVerdict(TlsCertProblem nProblem, bool bRequireValid, DWORD nPolicy, bool bRemembered)
 {
@@ -271,6 +280,7 @@ TlsCertProblem ProblemFromStatus(SECURITY_STATUS nStatus)
 	}
 }
 
+#ifdef _WIN32
 std::wstring CertFingerprintSha256(PCCERT_CONTEXT pCert)
 {
 	if ( pCert == NULL )
@@ -292,6 +302,7 @@ std::wstring CertFingerprintSha256(PCCERT_CONTEXT pCert)
 	}
 	return sHex;
 }
+#endif // _WIN32 (Linux: linux/engine/TlsLinux.cpp)
 
 std::wstring TlsHostFromUrl(const std::wstring& sUrl)
 {

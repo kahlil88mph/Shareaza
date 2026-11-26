@@ -130,6 +130,47 @@ private:
 	CFile& operator=(const CFile&);
 };
 
+// A text file read line by line. As MFC's Unicode build without a code page
+// (ccs=), lines are read as the ANSI code page and converted; the line end
+// (\n or \r\n) is removed.
+class CStdioFile : public CFile
+{
+public:
+	CStdioFile() : m_nPos( 0 ) {}
+	BOOL ReadString(CString& rString);
+	void WriteString(LPCTSTR psz);
+	virtual UINT Read(void* lpBuf, UINT nCount);
+	virtual ULONGLONG Seek(LONGLONG lOff, UINT nFrom);
+	virtual ULONGLONG GetPosition() const;
+	virtual void Close() { m_oBuffer.clear(); m_nPos = 0; CFile::Close(); }
+	virtual void Abort() { m_oBuffer.clear(); m_nPos = 0; CFile::Abort(); }
+private:
+	std::vector< BYTE > m_oBuffer;	// read ahead, not yet returned
+	size_t m_nPos;
+};
+
+// A file in memory (MFC's CMemFile): grows as it is written.
+class CMemFile : public CFile
+{
+public:
+	explicit CMemFile(UINT nGrowBytes = 1024) : m_nPosition( 0 ) { (void)nGrowBytes; }
+	CMemFile(BYTE* lpBuffer, UINT nBufferSize, UINT nGrowBytes = 0)
+		: m_oData( lpBuffer, lpBuffer + nBufferSize ), m_nPosition( 0 ) { (void)nGrowBytes; }
+	virtual BOOL Open(LPCTSTR, UINT, CFileException* = NULL) { return FALSE; }
+	virtual UINT Read(void* lpBuf, UINT nCount);
+	virtual void Write(const void* lpBuf, UINT nCount);
+	virtual ULONGLONG Seek(LONGLONG lOff, UINT nFrom);
+	virtual ULONGLONG GetPosition() const { return m_nPosition; }
+	virtual ULONGLONG GetLength() const { return m_oData.size(); }
+	virtual void SetLength(ULONGLONG dwNewLen);
+	virtual void Flush() {}
+	virtual void Close() { m_oData.clear(); m_nPosition = 0; }
+	virtual void Abort() { Close(); }
+private:
+	std::vector< BYTE > m_oData;
+	size_t m_nPosition;
+};
+
 class CArchive
 {
 public:
@@ -144,6 +185,8 @@ public:
 	UINT Read(void* lpBuf, UINT nMax);
 	void Write(const void* lpBuf, UINT nMax);
 	void Flush();
+	// Loading: nothing is left to read, in the buffer or the file.
+	BOOL IsBufferEmpty() const;
 	void Close();
 	void Abort();
 
@@ -230,6 +273,34 @@ BOOL FindNextFileW(HANDLE hFind, LPWIN32_FIND_DATAW pData);
 BOOL FindClose(HANDLE hFind);
 #define FindFirstFile FindFirstFileW
 #define FindNextFile FindNextFileW
+
+// MFC's CFileFind over FindFirstFile: FindFile starts the search, and each
+// FindNextFile moves to the next match, returning FALSE for the last one.
+class CFileFind
+{
+public:
+	CFileFind();
+	virtual ~CFileFind() { Close(); }
+	BOOL FindFile(LPCTSTR pstrName = NULL, DWORD dwUnused = 0);
+	BOOL FindNextFile();
+	void Close();
+	CString GetFileName() const { return m_oFound.cFileName; }
+	CString GetFilePath() const { return m_sRoot + m_oFound.cFileName; }
+	CString GetRoot() const { return m_sRoot; }
+	ULONGLONG GetLength() const { return ( (ULONGLONG)m_oFound.nFileSizeHigh << 32 ) | m_oFound.nFileSizeLow; }
+	BOOL IsDirectory() const { return ( m_oFound.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ) != 0; }
+	BOOL IsDots() const;
+	BOOL MatchesMask(DWORD dwMask) const { return ( m_oFound.dwFileAttributes & dwMask ) != 0; }
+private:
+	HANDLE m_hFind;
+	CString m_sRoot;		// folder of the pattern, with its trailing '\\'
+	WIN32_FIND_DATAW m_oFound;
+	WIN32_FIND_DATAW m_oNext;
+	bool m_bNext;
+	CFileFind(const CFileFind&);
+	CFileFind& operator=(const CFileFind&);
+};
+
 
 BOOL SetFileAttributesW(LPCWSTR pszPath, DWORD dwAttributes);	// FILE_ATTRIBUTE_READONLY only
 #define SetFileAttributes SetFileAttributesW

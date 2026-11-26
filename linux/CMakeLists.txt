@@ -29,11 +29,14 @@ add_library(shareaza-compat STATIC
 	compat/src/afxfile.cpp
 	compat/src/handles.cpp
 	compat/src/ole.cpp
+	compat/src/winsock.cpp
 )
 target_include_directories(shareaza-compat PUBLIC compat/include)
 target_compile_options(shareaza-compat PUBLIC ${SHAREAZA_COMPAT_WARNINGS}
 	$<$<CXX_COMPILER_ID:Clang>:-fms-extensions -Wno-microsoft>)
-target_link_libraries(shareaza-compat PUBLIC pthread)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(IDN2 REQUIRED IMPORTED_TARGET libidn2)
+target_link_libraries(shareaza-compat PUBLIC pthread PkgConfig::IDN2)
 
 # --- HashLib: SHA1, MD4, MD5, Tiger tree, eD2k (portable C++ paths, no asm) --
 add_library(hashlib STATIC
@@ -48,72 +51,42 @@ target_include_directories(hashlib PRIVATE compat/hashlib PUBLIC ${SHAREAZA_SRC}
 target_compile_definitions(hashlib PRIVATE HASHLIB_EXPORTS)
 target_link_libraries(hashlib PUBLIC shareaza-compat)
 
-# --- engine: files from shareaza/ ported so far ---------------------------
+# --- miniupnpc (bundled, as the Windows build uses it) ----------------------
+set(MINIUPNPC ${SHAREAZA_SRC}/MiniUPnPc/miniupnpc)
+add_library(miniupnpc STATIC
+	${MINIUPNPC}/src/addr_is_reserved.c ${MINIUPNPC}/src/connecthostport.c
+	${MINIUPNPC}/src/igd_desc_parse.c ${MINIUPNPC}/src/minisoap.c ${MINIUPNPC}/src/minissdpc.c
+	${MINIUPNPC}/src/miniupnpc.c ${MINIUPNPC}/src/miniwget.c ${MINIUPNPC}/src/minixml.c
+	${MINIUPNPC}/src/portlistingparse.c ${MINIUPNPC}/src/receivedata.c ${MINIUPNPC}/src/upnpcommands.c
+	${MINIUPNPC}/src/upnpdev.c ${MINIUPNPC}/src/upnperrors.c ${MINIUPNPC}/src/upnpreplyparse.c)
+# miniupnpcstrings.h (OS and version strings) is the Windows build's
+target_include_directories(miniupnpc PRIVATE ${SHAREAZA_SRC}/MiniUPnPc ${MINIUPNPC}/include)
+target_compile_definitions(miniupnpc PUBLIC MINIUPNP_STATICLIB PRIVATE _DEFAULT_SOURCE)
+
+# --- engine: shareaza/ minus the Windows-only files ---------------------------
 find_package(ZLIB REQUIRED)
 find_package(BZip2 REQUIRED)
-set(ENGINE_SOURCES
-	Buffer.cpp
-	Packet.cpp
-	Settings.cpp
-	StdAfx.cpp
-	Strings.cpp
-	XML.cpp
-	XMLCOM.cpp
-	ZLibWarp.cpp
-	Hashes/HashDescriptors.cpp
-	Hashes/HashStringConversion.cpp
-)
-list(TRANSFORM ENGINE_SOURCES PREPEND ${SHAREAZA_SRC}/shareaza/)
-list(APPEND ENGINE_SOURCES engine/ShareazaHost.cpp engine/Registry.cpp engine/ShellIcons.cpp engine/ImageFile.cpp)
-# Host pieces that call into transfers, the library and URLs. They join the
-# build once those modules are ported (syntax-checked until then).
-set(HOST_LATER engine/ShareazaHostFiles.cpp engine/ShareazaHostMessages.cpp
-	engine/SearchSessions.cpp engine/BrowseSessions.cpp engine/PrivateChats.cpp)
+find_package(CURL REQUIRED)
+pkg_check_modules(SQLITE3 REQUIRED IMPORTED_TARGET sqlite3)
 
-# G2Packet.cpp holds both the G2 wire format and the protocol handlers,
-# which reach into the whole network layer. Until that layer is ported,
-# build only the wire-format half: everything before the handler section.
-set(G2_SRC ${SHAREAZA_SRC}/shareaza/G2Packet.cpp)
-set(G2_FORMAT ${CMAKE_CURRENT_BINARY_DIR}/G2PacketFormat.cpp)
-file(READ ${G2_SRC} G2_TEXT)
-string(FIND "${G2_TEXT}" "CG2Packet::CG2PacketPool CG2Packet::POOL;" G2_BEGIN)
-string(FIND "${G2_TEXT}" "// CDatagrams G2UDP packet handler" G2_END)
-if(G2_BEGIN EQUAL -1 OR G2_END EQUAL -1)
-	message(FATAL_ERROR "G2Packet.cpp markers not found")
-endif()
-math(EXPR G2_LEN "${G2_END} - ${G2_BEGIN}")
-string(SUBSTRING "${G2_TEXT}" ${G2_BEGIN} ${G2_LEN} G2_BODY)
-file(WRITE ${G2_FORMAT}.tmp "// Generated from shareaza/G2Packet.cpp (wire format only); see linux/CMakeLists.txt\n"
-	"#include \"StdAfx.h\"\n#include \"Shareaza.h\"\n#include \"Settings.h\"\n#include \"Buffer.h\"\n#include \"G1Packet.h\"\n#include \"G2Packet.h\"\n\n//\n${G2_BODY}")
-configure_file(${G2_FORMAT}.tmp ${G2_FORMAT} COPYONLY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${G2_SRC})
-list(APPEND ENGINE_SOURCES ${G2_FORMAT})
-
-# Settings needs CSchema's URI constants, which Schema.cpp defines next to
-# code that needs the Windows interface (icons). Take just the constants.
-set(SCHEMA_URIS ${CMAKE_CURRENT_BINARY_DIR}/SchemaURIs.cpp)
-file(READ ${SHAREAZA_SRC}/shareaza/Schema.cpp SCHEMA_TEXT)
-string(REPLACE "\r" "" SCHEMA_TEXT "${SCHEMA_TEXT}")
-# Copy each "LPCTSTR CSchema::uri... = ...;" line. string(FIND) keeps the
-# text a plain string (a list would split it at the semicolons).
-set(SCHEMA_URI_TEXT "")
-set(SCHEMA_REST "${SCHEMA_TEXT}")
-while(TRUE)
-	string(REGEX MATCH "\nLPCTSTR[ \t]+CSchema::uri[^\n]*" SCHEMA_LINE "${SCHEMA_REST}")
-	if(NOT SCHEMA_LINE)
-		break()
+# The files the Linux build leaves out are listed in engine/windows-only.txt
+# (shared with tools/syntax-check.py).
+file(STRINGS engine/windows-only.txt WINDOWS_ONLY REGEX "^[^#].*")
+list(JOIN WINDOWS_ONLY "|" WINDOWS_ONLY)
+file(GLOB ENGINE_ALL CONFIGURE_DEPENDS RELATIVE ${SHAREAZA_SRC}/shareaza ${SHAREAZA_SRC}/shareaza/*.cpp)
+set(ENGINE_SOURCES "")
+foreach(f ${ENGINE_ALL})
+	if(NOT f MATCHES "^(${WINDOWS_ONLY})")
+		list(APPEND ENGINE_SOURCES ${SHAREAZA_SRC}/shareaza/${f})
 	endif()
-	string(APPEND SCHEMA_URI_TEXT "${SCHEMA_LINE}")
-	string(FIND "${SCHEMA_REST}" "${SCHEMA_LINE}" SCHEMA_AT)
-	string(LENGTH "${SCHEMA_LINE}" SCHEMA_LEN)
-	math(EXPR SCHEMA_AT "${SCHEMA_AT} + ${SCHEMA_LEN}")
-	string(SUBSTRING "${SCHEMA_REST}" ${SCHEMA_AT} -1 SCHEMA_REST)
-endwhile()
-file(WRITE ${SCHEMA_URIS}.tmp "// Generated from shareaza/Schema.cpp (URI constants only); see linux/CMakeLists.txt\n"
-	"#include \"StdAfx.h\"\n#include \"Schema.h\"\n${SCHEMA_URI_TEXT}\n")
-configure_file(${SCHEMA_URIS}.tmp ${SCHEMA_URIS} COPYONLY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SHAREAZA_SRC}/shareaza/Schema.cpp)
-list(APPEND ENGINE_SOURCES ${SCHEMA_URIS})
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/engine/windows-only.txt)
+list(APPEND ENGINE_SOURCES
+	${SHAREAZA_SRC}/shareaza/Hashes/HashDescriptors.cpp
+	${SHAREAZA_SRC}/shareaza/Hashes/HashStringConversion.cpp)
+# The Linux host: CShareazaApp and the pieces that stand in for Windows ones
+file(GLOB HOST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/engine/*.cpp)
+list(APPEND ENGINE_SOURCES ${HOST_SOURCES})
 
 # ShareazaOM.h and its IIDs from Shareaza.idl (MIDL does this on Windows).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -125,7 +98,7 @@ add_custom_command(
 		${SHAREAZA_SRC}/shareaza/Shareaza.idl ${OM_DIR}/ShareazaOM.h ${OM_DIR}/ShareazaOM_i.cpp
 	DEPENDS ${SHAREAZA_SRC}/shareaza/Shareaza.idl ${CMAKE_CURRENT_SOURCE_DIR}/tools/idl2h.py
 	COMMENT "Generating ShareazaOM.h from Shareaza.idl")
-list(APPEND ENGINE_SOURCES ${OM_DIR}/ShareazaOM_i.cpp ${SHAREAZA_SRC}/shareaza/ComObject.cpp)
+list(APPEND ENGINE_SOURCES ${OM_DIR}/ShareazaOM_i.cpp)
 
 add_library(shareaza-engine STATIC ${ENGINE_SOURCES})
 target_include_directories(shareaza-engine PUBLIC ${OM_DIR})
@@ -139,8 +112,14 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 target_compile_options(shareaza-engine PUBLIC -fdelayed-template-parsing -fms-extensions
 	-Wno-deprecated-declarations -Wno-microsoft -Wno-invalid-token-paste -Wno-writable-strings
-	-Wno-invalid-offsetof)	# MFC's interface maps use offsetof on non-standard-layout classes, as on Windows
-target_link_libraries(shareaza-engine PUBLIC hashlib shareaza-compat ZLIB::ZLIB BZip2::BZip2)
+	-Wno-invalid-offsetof	# MFC's interface maps use offsetof on non-standard-layout classes, as on Windows
+	-fno-operator-names)	# and, or, xor are names, as for MSVC (dht.c has a variable named xor)
+target_link_libraries(shareaza-engine PUBLIC hashlib shareaza-compat miniupnpc ZLIB::ZLIB BZip2::BZip2
+	CURL::libcurl PkgConfig::SQLITE3)
+
+# --- the engine as a program ---------------------------------------------
+add_executable(shareaza-daemon daemon/main.cpp)
+target_link_libraries(shareaza-daemon PRIVATE shareaza-engine)
 
 # --- tests ------------------------------------------------------------------
 enable_testing()
@@ -148,6 +127,10 @@ enable_testing()
 add_executable(test-compat tests/test_compat.cpp)
 target_link_libraries(test-compat PRIVATE shareaza-compat)
 add_test(NAME compat COMMAND test-compat)
+
+add_executable(test-winsock tests/test_winsock.cpp)
+target_link_libraries(test-winsock PRIVATE shareaza-compat)
+add_test(NAME winsock COMMAND test-winsock)
 
 add_executable(test-files tests/test_files.cpp)
 target_link_libraries(test-files PRIVATE shareaza-compat)
@@ -172,6 +155,12 @@ add_test(NAME com COMMAND test-com)
 add_executable(test-strings tests/test_strings.cpp)
 target_link_libraries(test-strings PRIVATE shareaza-engine)
 add_test(NAME strings COMMAND test-strings)
+
+add_executable(test-sessions tests/test_sessions.cpp)
+target_link_libraries(test-sessions PRIVATE shareaza-engine)
+target_include_directories(test-sessions PRIVATE engine)
+add_test(NAME sessions COMMAND test-sessions)
+set_tests_properties(sessions PROPERTIES ENVIRONMENT "SHAREAZA_DATA_DIR=${SHAREAZA_SRC}")
 
 add_executable(test-hashlib tests/test_hashlib.cpp)
 target_link_libraries(test-hashlib PRIVATE hashlib)
