@@ -1324,14 +1324,14 @@ int CompareColumnText(LPCTSTR sA, LPCTSTR sB, BOOL bNumeric)
 		double nA = 0, nB = 0;
 
 			if ( *sA == '(' || *sA == 'Q' )
-				_stscanf( sA+1, _T("%lf"), &nA );
+				_stscanf_s( sA+1, _T("%lf"), &nA );
 			else
-				_stscanf( sA, _T("%lf (%lf)"), &nA, &nA );
+				_stscanf_s( sA, _T("%lf (%lf)"), &nA, &nA );
 
 			if ( *sB == '(' || *sB == 'Q' )
-				_stscanf( sB+1, _T("%lf"), &nB );
+				_stscanf_s( sB+1, _T("%lf"), &nB );
 			else
-				_stscanf( sB, _T("%lf (%lf)"), &nB, &nB );
+				_stscanf_s( sB, _T("%lf (%lf)"), &nB, &nB );
 
 			if ( _tcsstr( sA, _T(" K") ) ) nA *= 1024;
 			if ( _tcsstr( sA, _T(" M") ) ) nA *= 1024*1024;
