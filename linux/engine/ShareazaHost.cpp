@@ -81,7 +81,7 @@ void CShareazaApp::Message(WORD nType, UINT nID, ...)
 		va_end( pArgs );
 	}
 	else
-		// The Linux build has no string table yet: say which message it was
+		// A string the table does not have: say which message it was
 		strTemp.Format( _T("[message %u]"), nID );
 	PrintMessage( nType, strTemp );
 }
@@ -164,18 +164,6 @@ BOOL CreateDirectory(LPCTSTR szPath)
 }
 
 // ---------------------------------------------------------------------------
-
-BOOL LoadString(CString& str, UINT nID)
-{
-	return str.LoadString( nID );
-}
-
-CString LoadString(UINT nID)
-{
-	CString str;
-	str.LoadString( nID );
-	return str;
-}
 
 BOOL LoadSourcesString(CString& str, DWORD num, bool bFraction)
 {
@@ -413,9 +401,4 @@ CString SafeFilename(CString strName, bool bPath)
 	return strName;
 }
 
-// ---------------------------------------------------------------------------
-// Embedded resources: none in the Linux build yet.
-
-bool ResourceRequest(const CString&, CBuffer&, CString&) { return false; }
-CString LoadHTML(HINSTANCE, UINT) { return CString(); }
-CString LoadRichHTML(UINT, CString&, CShareazaFile*) { return CString(); }
+// Embedded resources, LoadString and LoadHTML: ResourcesLinux.cpp

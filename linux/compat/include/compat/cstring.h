@@ -66,9 +66,11 @@ template<> struct CharTraits< wchar_t >
 };
 
 // Resource strings: the Linux build has no .rc resources, so LoadString
-// consults a table the application can fill (see SetResourceString).
+// consults the strings set with SetResourceString, then the source the
+// application registers (the engine's table generated from Shareaza.rc).
 const wchar_t* GetResourceString(UINT nID);
 void SetResourceString(UINT nID, const wchar_t* pszText);
+void SetResourceStringSource(const wchar_t* (*pfnFind)(UINT nID));
 
 } // namespace compat
 

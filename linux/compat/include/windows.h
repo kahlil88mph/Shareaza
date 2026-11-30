@@ -581,6 +581,9 @@ int FoldStringW(DWORD dwMapFlags, LPCWSTR lpSrcStr, int cchSrc, LPWSTR lpDestStr
 
 // No DLLs on Linux: optional Windows libraries (Msi.dll, plugins) are absent.
 inline HMODULE LoadLibraryW(LPCWSTR) { SetLastError( ERROR_FILE_NOT_FOUND ); return NULL; }
+// The program's own module: resources are looked up by ID, so it is never used
+inline HMODULE GetModuleHandleW(LPCWSTR) { return NULL; }
+#define GetModuleHandle GetModuleHandleW
 inline HMODULE LoadLibraryExW(LPCWSTR, HANDLE, DWORD) { SetLastError( ERROR_FILE_NOT_FOUND ); return NULL; }
 inline BOOL FreeLibrary(HMODULE) { return TRUE; }
 inline void* GetProcAddress(HMODULE, LPCSTR) { return NULL; }

@@ -28,9 +28,13 @@ The build makes `shareaza-daemon`, the engine without windows. It runs until
 Ctrl+C, SIGTERM or SIGHUP, then saves and stops:
 
 ```bash
-SHAREAZA_DATA_DIR=$PWD build-linux/shareaza-daemon             # data: Schemas, Data, Remote
-SHAREAZA_DATA_DIR=$PWD build-linux/shareaza-daemon --connect   # and connect now
+build-linux/shareaza-daemon             # data: Schemas, Data, Remote, staged beside it
+build-linux/shareaza-daemon --connect   # and connect now
 ```
+
+The build stages the program folder's data beside the daemon as the Windows
+installer lays it out (`Schemas`, `Data`, and `Remote` with the English pages);
+`SHAREAZA_DATA_DIR` points it somewhere else.
 
 It connects at start when `Connection.AutoConnect` is set (the default), except on
 the first run, as on Windows. Settings are in `$XDG_CONFIG_HOME/shareaza/Shareaza.ini`,
@@ -58,6 +62,7 @@ linux/tools/tls-local-test.sh
 | Sockets | `compat/src/winsock.cpp` | `test-winsock`, over loopback: `WSAEventSelect` events (connect, accept, read, write, close, refused, reset), connecting before selecting, `WSAAccept` conditions, UDP, a reused descriptor, one-byte socket options, the asynchronous resolver and cancelling it |
 | Searches, host browsing, private chat | `engine/SearchSessions.cpp`, `engine/BrowseSessions.cpp`, `engine/PrivateChats.cpp`, with `MatchObjects`, `QuerySearch`, `ManagedSearch`, `HostBrowser`, `ChatSession` | `test-sessions`, offline, against the whole engine: hits reach the right search, stop and "search more", the web remote's stop command, `Searches.dat` saved and loaded back, a browse taking files only while browsing, a chat's lines (by index) and user list |
 | TLS | `engine/TlsLinux.cpp` (OpenSSL), with the shared `TlsVerify.cpp` | `tls-test`: Windows' own TlsTest suite, its offline tests in ctest and its local-server tests (`tools/tls-local-test.sh`: large bodies over IPv6, one-byte dribbles, abrupt close, close_notify, records split on send, a client certificate request, refusing before Accept, TLS 1.2 renegotiation refused, TLS 1.3 KeyUpdate). `test-tls`: a client against an OpenSSL server in memory, with a test authority as the only root: valid, expired, not yet valid, wrong name, untrusted, missing intermediate, IP addresses, wildcards, a weak key, a tampered record, garbage, an input flood, and the same verdict from a Validating handshake and `VerifyServerCertificate` |
+| Resources | `tools/rc2res.py` generates the string table and the HTML, XSL, GZIP and PNG resources from `Shareaza.rc`; `engine/ResourcesLinux.cpp` | `test-resources`: strings with quotes and line breaks, overrides, log messages by string ID; HTML, XSL and GZIP resources byte for byte (CRLF, as a Windows checkout); `LoadRichHTML` status lines and fields; the web remote over a socket pair: the about and "please share" pages, the login page from the staged `Remote` folder, a login with a non-ASCII password, a session cookie, the images and style sheets, logging out |
 | The whole engine | every `shareaza/*.cpp` except the Windows-only files in `engine/windows-only.txt`, and `engine/*.cpp` | Links with no missing symbols. `shareaza-daemon` starts, runs and stops cleanly, and a second start reads back what the first saved |
 
 All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
@@ -79,6 +84,7 @@ All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
   - `handles.h` also covers Win32 file handles (`CreateFile`, `ReadFile`, `SetFilePointer` and so on) over POSIX descriptors.
 - `engine/ShareazaHost.*`: the headless `CShareazaApp`. On Linux, `Shareaza.h` includes this in place of the MFC application class.
 - `engine/Registry.cpp`: `CRegistry` over `$XDG_CONFIG_HOME/shareaza/Shareaza.ini`.
+- `engine/ResourcesLinux.*`, `tools/rc2res.py`: the resources rc.exe links into Shareaza.exe: `LoadString`, `LoadHTML`, `LoadRichHTML` and the web remote's files (see Decisions).
 - `tools/idl2h.py`: generates `ShareazaOM.h` and the IIDs from `shareaza/Shareaza.idl` at build time (MIDL does this on Windows).
 - `tools/syntax-check.py`: compiles every engine file against the layer and reports what stops the rest.
 - `tools/guard.py`: wraps Windows-interface code in an upstream file in `#ifdef _WIN32`, the same way every time.
@@ -124,9 +130,13 @@ All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
   - A TLS 1.2 renegotiation request fails the session as on Windows, but OpenSSL first sends a `no_renegotiation` warning.
 - **Windows services left out:** Windows Firewall checks, the Windows UPnP services (the bundled miniupnpc, tier 0, is used), AMSI virus scans (a new file counts as clean), Shell property and EXE/MSI version metadata, and the update checker (it offers Windows installers). Opening a file (`CFileExecutor`) is the interface's job; the engine opens nothing itself.
 - **Libraries:** miniupnpc is built from the bundled 2.3.3 sources, as on Windows. SQLite comes from the system: the bundled copy is 3.20.1 (2017).
-- **Folders:** the read-only data (`Schemas`, `Data`, `Remote`) is in `$SHAREAZA_DATA_DIR`, else next to the program. The engine's own files are in `$XDG_DATA_HOME/Shareaza`, next to the incomplete downloads.
+- **Folders:** the read-only data (`Schemas`, `Data`, `Remote`) is in `$SHAREAZA_DATA_DIR`, else next to the program, where the build stages it. The engine's own files are in `$XDG_DATA_HOME/Shareaza`, next to the incomplete downloads.
 - **Code pages and host names:** `MultiByteToWideChar` decodes code pages other than UTF-8 and Windows-1252 with iconv (CHM files name theirs). `IdnToAscii` uses libidn2.
-- **Messages without strings:** until the string table is ported, a message logged from a string ID shows as `[message 16236]` rather than nothing.
+- **Resources:** `tools/rc2res.py` turns `Shareaza.rc` and `Res/Shareaza.rc2` into C++ at build time, as rc.exe links them into Shareaza.exe:
+  - every string of the string table (MFC's own frame-window strings are left out);
+  - the HTML, XSL and GZIP resources and the PNG images, and the main icon as the `.ico` the web remote serves as `/favicon.ico`. GZIP resources are made from the source files (Windows makes them with 7-Zip), so the engine's own code ungzips them. Text gets CRLF line ends, as a Windows checkout has: the first line of an HTML resource is the HTTP status line.
+  - `LoadString` reads the table (strings set with `compat::SetResourceString` override it, as a skin's do); a string the table does not have is logged as `[message N]`. Translations from `Languages/` are not loaded: every string is English.
+  - The `.rc` file is read as UTF-8, which is what it holds, though it declares code page 1252.
 - **COM:** objects work in process through their C++ interfaces, with MFC's interface maps reproduced. There is no COM runtime or type library, so late-bound `IDispatch::Invoke` returns `E_NOTIMPL`, `CoCreateInstance` fails, and there are no plugins. `OLECHAR` is `wchar_t`, so BSTRs are UTF-32; they never leave the process.
 
 ## Pre-existing upstream bugs found (worth fixing for Windows too)
@@ -138,12 +148,20 @@ All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
 - Missing `typename` keywords, include case mismatches, and backslashes in `#include` paths.
 - `Shareaza.cpp`: `TimeFromString` rejects any field that is all zeros ("2002-04-30T08:00Z" fails on its minutes). The Linux version accepts them.
 - `Hashes/ValidationPolicies.hpp`: calls a member of a dependent base class without `this->`.
+- `Shareaza.rc`: two strings (`IDS_SEARCH_PANEL_INPUT_5`, `IDS_MEDIA_TITLE`) hold U+FFFD replacement characters, stored as UTF-8 under `#pragma code_page(1252)`, so Windows shows them as `ï¿½`.
+- `Remote/*/commonHeader.htm` (all but the English pages): the banner is `./header_1.png`, which resolves to `/remote/header_1.png`, and the remote serves it only at `/header_1.png`.
+- The web remote's images (`/remote/images/`) need a session cookie, and the login page links to its style sheet there, so the login page has no styles.
+
+Portability (Linux only, not Windows bugs):
+
+- `Remote.cpp`: the login hashed the password's `TCHAR` bytes, UTF-32 on Linux, so a `Remote.Password` set on Windows or by the settings page never matched. Fixed: Linux hashes the UTF-16 text (`_WIN32`-guarded).
+- `DCClients.cpp` `CreateGUID` hashes a nick's `TCHAR` bytes, so a DC user's GUID differs between the two builds. It stays within the process.
+- `EDPacket.cpp` reads an ED2K blob tag into a wide string sized for 2-byte characters. With 4-byte ones it fills the terminator slot; no bytes are lost, as `ReleaseBuffer` rewrites it, but the value means something else.
 
 ## Remaining work
 
 All 151 engine files compile and the engine links. What is left:
 
-1. **Resources:** the string table and embedded HTML from `Shareaza.rc`. `LoadString` returns nothing yet, so log messages built from string IDs show only their number, and the web remote's pages are missing.
-2. **On the network:** run the daemon against the real networks and drive it from Shareaza-Qt through the web remote. So far the network layer is tested over loopback only.
-3. **Metadata plugins (COM):** to be replaced by native libraries later. Until then, the built-in extractors still run, and nothing decodes images (no thumbnails or previews).
-4. **Smaller gaps:** GeoIP country lookups, opening files from the web remote, and a Linux update check.
+1. **On the network:** run the daemon against the real networks and drive it from Shareaza-Qt through the web remote. So far the network layer is tested over loopback only.
+2. **Metadata plugins (COM):** to be replaced by native libraries later. Until then, the built-in extractors still run, and nothing decodes images (no thumbnails or previews).
+3. **Smaller gaps:** translated strings (`Languages/`), GeoIP country lookups, opening files from the web remote, and a Linux update check.

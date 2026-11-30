@@ -480,7 +480,14 @@ void CRemote::PageLogin()
 	if ( ! strPassword.IsEmpty() )
 	{
 		CSHA pSHA1;
+#ifdef _WIN32
 		pSHA1.Add( (LPCTSTR)strPassword, strPassword.GetLength() * sizeof(TCHAR) );
+#else
+		// The hash Remote.Password holds is of the UTF-16 text, as Windows
+		// hashes it; wchar_t is 4 bytes here.
+		const std::u16string sUtf16( (LPCTSTR)strPassword, (LPCTSTR)strPassword + strPassword.GetLength() );
+		pSHA1.Add( sUtf16.data(), sUtf16.size() * sizeof( char16_t ) );
+#endif // _WIN32
 		pSHA1.Finish();
         Hashes::Sha1Hash tmp;
         pSHA1.GetHash( &tmp[ 0 ] );

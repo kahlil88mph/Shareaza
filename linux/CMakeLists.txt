@@ -101,9 +101,21 @@ add_custom_command(
 	COMMENT "Generating ShareazaOM.h from Shareaza.idl")
 list(APPEND ENGINE_SOURCES ${OM_DIR}/ShareazaOM_i.cpp)
 
+# The string table and the HTML, XSL, GZIP and PNG resources from Shareaza.rc
+# (rc.exe links them into Shareaza.exe on Windows).
+add_custom_command(
+	OUTPUT ${OM_DIR}/Resources.cpp
+	COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/tools/rc2res.py
+		${SHAREAZA_SRC}/shareaza ${OM_DIR}/Resources.cpp --depfile ${OM_DIR}/Resources.d
+	DEPFILE ${OM_DIR}/Resources.d
+	DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/rc2res.py
+	COMMENT "Generating the resources from Shareaza.rc")
+list(APPEND ENGINE_SOURCES ${OM_DIR}/Resources.cpp)
+
 add_library(shareaza-engine STATIC ${ENGINE_SOURCES})
 target_include_directories(shareaza-engine PUBLIC ${OM_DIR})
 target_include_directories(shareaza-engine PUBLIC ${SHAREAZA_SRC}/shareaza)
+target_include_directories(shareaza-engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine)
 target_compile_definitions(shareaza-engine PUBLIC NDEBUG)
 # The engine was written for MSVC, which parses templates late (no two-phase
 # lookup). Clang can do the same, which avoids rewriting hundreds of
@@ -121,6 +133,17 @@ target_link_libraries(shareaza-engine PUBLIC hashlib shareaza-compat miniupnpc Z
 # --- the engine as a program ---------------------------------------------
 add_executable(shareaza-daemon daemon/main.cpp)
 target_link_libraries(shareaza-daemon PRIVATE shareaza-engine)
+
+# The program folder's data beside the daemon, laid out as the Windows
+# installer lays out {app}: Schemas, Data, and Remote (Remote/Common and the
+# English pages, Remote/en, in one folder). The daemon finds it there
+# without SHAREAZA_DATA_DIR.
+add_custom_target(shareaza-data ALL
+	COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${SHAREAZA_SRC}/Schemas ${CMAKE_CURRENT_BINARY_DIR}/Schemas
+	COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${SHAREAZA_SRC}/Data ${CMAKE_CURRENT_BINARY_DIR}/Data
+	COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${SHAREAZA_SRC}/Remote/Common ${CMAKE_CURRENT_BINARY_DIR}/Remote
+	COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different ${SHAREAZA_SRC}/Remote/en ${CMAKE_CURRENT_BINARY_DIR}/Remote
+	COMMENT "Staging Schemas, Data and Remote beside shareaza-daemon")
 
 # --- tests ------------------------------------------------------------------
 enable_testing()
@@ -162,6 +185,13 @@ target_link_libraries(test-sessions PRIVATE shareaza-engine)
 target_include_directories(test-sessions PRIVATE engine)
 add_test(NAME sessions COMMAND test-sessions)
 set_tests_properties(sessions PROPERTIES ENVIRONMENT "SHAREAZA_DATA_DIR=${SHAREAZA_SRC}")
+
+add_executable(test-resources tests/test_resources.cpp)
+target_link_libraries(test-resources PRIVATE shareaza-engine)
+target_compile_definitions(test-resources PRIVATE SHAREAZA_SRC="${SHAREAZA_SRC}")
+add_dependencies(test-resources shareaza-data)
+add_test(NAME resources COMMAND test-resources)
+set_tests_properties(resources PROPERTIES ENVIRONMENT "SHAREAZA_DATA_DIR=${CMAKE_CURRENT_BINARY_DIR}")
 
 # TlsTest, the TLS suite Windows runs against Schannel, against the OpenSSL
 # port: CTlsClient and TlsVerify alone, without the engine. ctest runs the
