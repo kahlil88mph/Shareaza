@@ -10,8 +10,11 @@
 #include "Remote.h"
 #include "Settings.h"
 #include "ShareazaFile.h"
+#include "Library.h"
+#include "LibraryFolders.h"
 
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -149,7 +152,7 @@ public:
 };
 
 // One HTTP request to the web remote over a socket pair: the response, whole
-static std::string RemoteRequest(const char* pszRequest)
+static std::string RemoteRequest(const char* pszRequest, DWORD nAddress = INADDR_LOOPBACK)
 {
 	int fd[ 2 ];
 	if ( socketpair( AF_UNIX, SOCK_STREAM, 0, fd ) != 0 )
@@ -158,7 +161,7 @@ static std::string RemoteRequest(const char* pszRequest)
 
 	SOCKADDR_IN oHost = {};
 	oHost.sin_family = AF_INET;
-	oHost.sin_addr.s_addr = htonl( INADDR_LOOPBACK );
+	oHost.sin_addr.s_addr = htonl( nAddress );
 	CTestConnection* pConnection = new CTestConnection();
 	pConnection->AcceptFrom( fd[ 0 ], &oHost );
 	CRemote* pRemote = new CRemote( pConnection );		// reads the request and answers it
@@ -255,6 +258,100 @@ static void TestRemote()
 	CHECK( s.find( "<%" ) == std::string::npos );
 }
 
+// Logs in to the remote: the session cookie, "ShareazaRemote=<n>"
+static std::string Login()
+{
+	const std::string s = RemoteRequest( "GET /remote/?username=admin&password=s3cret%20%C3%BCn%C3%AF HTTP/1.1\r\n\r\n" );
+	const size_t n = s.find( "Set-Cookie: " );
+	return n == std::string::npos ? std::string() : s.substr( n + 12, s.find( ';', n ) - n - 12 );
+}
+
+static std::string Api(const std::string& sCookie, const std::string& sQuery)
+{
+	const std::string sRequest = "GET /remote/api/v1/" + sQuery + " HTTP/1.1\r\nCookie: " + sCookie + "\r\n\r\n";
+	return RemoteRequest( sRequest.c_str() );
+}
+
+static bool Has(const std::string& s, const std::string& sPart)
+{
+	return s.find( sPart ) != std::string::npos;
+}
+
+// The JSON API (/remote/api/v1/), as Shareaza-Qt uses it. On Linux every path
+// in a request or a reply is native.
+static void TestApi(const std::string& sHome)
+{
+	const std::string sCookie = Login();
+	CHECK( ! sCookie.empty() );
+
+	std::string s = Api( sCookie, "status" );
+	CHECK( s.find( "HTTP/1.1 200 OK\r\n" ) == 0 );
+	CHECK( Has( s, "Content-Type: application/json; charset=UTF-8\r\n" ) );
+	CHECK( Has( s, "Cache-Control: no-store\r\n" ) );
+	CHECK( Has( s, "\"ok\":true,\"api\":1" ) );
+	CHECK( Has( s, "\"platform\":\"linux\"" ) );
+	CHECK( Has( s, "\"localOnly\":true" ) );
+	CHECK( Has( s, "\"downloadsPath\":\"" + sHome + "/Downloads/Shareaza\"" ) );
+	CHECK( ! Has( s, "commonFooter" ) && ! Has( s, "</html>" ) );		// no page footer on JSON
+	CHECK( Has( Api( "ShareazaRemote=1", "status" ), "HTTP/1.1 302 Found" ) );	// needs a session
+	CHECK( Has( Api( sCookie, "nothing" ), "\"ok\":false,\"error\":\"unknown endpoint\"" ) );
+
+	// Library folders, by native path
+	const std::string sMusic = sHome + "/My Music";
+	const std::string sMusicQ = sHome + "/My%20Music";
+	mkdir( sMusic.c_str(), 0700 );
+	s = Api( sCookie, "library/folders?add=" + sMusicQ + "&shared=0" );
+	CHECK( Has( s, "\"ok\":true" ) );
+	CHECK( Has( s, "{\"path\":\"" + sMusic + "\",\"name\":\"My Music\",\"shared\":false" ) );
+	{
+		CQuickLock oLock( Library.m_pSection );
+		CHECK( LibraryFolders.GetFolder( compat::ToEnginePath( sMusic.c_str() ) ) != NULL );
+	}
+	CHECK( Has( Api( sCookie, "library/folders?add=" + sMusicQ ), "already in the library" ) );
+	CHECK( Has( Api( sCookie, "library/folders?add=" + sHome + "/missing" ), "folder not found" ) );
+	CHECK( Has( Api( sCookie, "library/folders?add=" + compat::ToNativePath( Settings.General.Path ) ), "cannot be added" ) );
+	s = Api( sCookie, "library/folders?share=" + sMusicQ + "/&value=1" );		// a trailing slash is trimmed
+	CHECK( Has( s, "\"name\":\"My Music\",\"shared\":true" ) );
+	s = Api( sCookie, "library/files?folder=" + sMusicQ );
+	CHECK( Has( s, "{\"ok\":true,\"folder\":\"" + sMusic + "\",\"files\":[" ) );
+	CHECK( Has( Api( sCookie, "library/files?folder=" + sHome ), "folder is not in the library" ) );
+	CHECK( Has( Api( sCookie, "library/folders?remove=" + sHome ), "not a top-level library folder" ) );
+	s = Api( sCookie, "library/folders?remove=" + sMusicQ );
+	CHECK( Has( s, "{\"ok\":true,\"folders\":[]}" ) );
+
+	// A client written for Shareaza under Wine (Shareaza-Qt) sends Z:\ paths
+	std::string sWine = "Z:" + sMusicQ;
+	for ( char& c : sWine ) if ( c == '/' ) c = '\\';
+	s = Api( sCookie, "library/folders?add=" + sWine + "&shared=1" );
+	CHECK( Has( s, "{\"path\":\"" + sMusic + "\",\"name\":\"My Music\",\"shared\":true" ) );
+	CHECK( Has( Api( sCookie, "library/folders?remove=" + sWine ), "{\"ok\":true,\"folders\":[]}" ) );
+
+	// Settings: path settings are native too
+	s = Api( sCookie, "settings?section=Downloads" );
+	CHECK( Has( s, "\"name\":\"CompletePath\",\"type\":\"string\",\"value\":\"" + sHome + "/Downloads/Shareaza\"" ) );
+	CHECK( ! Has( s, "\"section\":\"Connection\"" ) );
+	s = Api( sCookie, "settings?section=Downloads&name=TorrentPath&value=" + sHome + "/Torrents" );
+	CHECK( Has( s, "\"value\":\"" + sHome + "/Torrents\"" ) );
+	CHECK( compat::ToNativePath( Settings.Downloads.TorrentPath ) == sHome + "/Torrents" );
+	s = Api( sCookie, "settings?section=Connection&name=InPort&value=7001" );
+	CHECK( Has( s, "\"name\":\"InPort\",\"type\":\"number\",\"value\":7001" ) );
+	CHECK( Settings.Connection.InPort == 7001 );
+	CHECK( Has( Api( sCookie, "settings?section=Connection&name=InPort&value=x" ), "expected a number" ) );
+	CHECK( Has( Api( sCookie, "settings?section=Remote&name=Username&value=x" ), "read-only" ) );
+	CHECK( Settings.Remote.Username == _T("admin") );
+	CHECK( Has( Api( sCookie, "settings?section=Nope&name=Nope&value=1" ), "no such setting" ) );
+
+	CHECK( Has( Api( sCookie, "torrent/open?path=" + sHome + "/none.torrent" ), "not a valid .torrent file" ) );
+	CHECK( Has( Api( sCookie, "torrent/open" ), "missing path" ) );
+
+	// Remote.LocalOnly (the default): another computer gets no answer at all
+	const DWORD nLan = 0xC0A80105;		// 192.168.1.5
+	CHECK( RemoteRequest( "GET /remote/ HTTP/1.1\r\n\r\n", nLan ).empty() );
+	Settings.Remote.LocalOnly = false;
+	CHECK( RemoteRequest( "GET /remote/ HTTP/1.1\r\n\r\n", nLan ).find( "HTTP/1.1 200 OK" ) == 0 );
+	Settings.Remote.LocalOnly = true;
+}
+
 int main()
 {
 	char szDir[] = "/tmp/shareaza-resources-XXXXXX";
@@ -268,6 +365,7 @@ int main()
 	TestHtml();
 	TestResourceRequest();
 	TestRemote();
+	TestApi( szDir );
 
 	std::string sCommand = std::string( "rm -rf " ) + szDir;
 	if ( system( sCommand.c_str() ) != 0 ) printf( "could not remove %s\n", szDir );

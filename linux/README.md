@@ -62,6 +62,7 @@ linux/tools/tls-local-test.sh
 | Sockets | `compat/src/winsock.cpp` | `test-winsock`, over loopback: `WSAEventSelect` events (connect, accept, read, write, close, refused, reset), connecting before selecting, `WSAAccept` conditions, UDP, a reused descriptor, one-byte socket options, the asynchronous resolver and cancelling it |
 | Searches, host browsing, private chat | `engine/SearchSessions.cpp`, `engine/BrowseSessions.cpp`, `engine/PrivateChats.cpp`, with `MatchObjects`, `QuerySearch`, `ManagedSearch`, `HostBrowser`, `ChatSession` | `test-sessions`, offline, against the whole engine: hits reach the right search, stop and "search more", the web remote's stop command, `Searches.dat` saved and loaded back, a browse taking files only while browsing, a chat's lines (by index) and user list |
 | TLS | `engine/TlsLinux.cpp` (OpenSSL), with the shared `TlsVerify.cpp` | `tls-test`: Windows' own TlsTest suite, its offline tests in ctest and its local-server tests (`tools/tls-local-test.sh`: large bodies over IPv6, one-byte dribbles, abrupt close, close_notify, records split on send, a client certificate request, refusing before Accept, TLS 1.2 renegotiation refused, TLS 1.3 KeyUpdate). `test-tls`: a client against an OpenSSL server in memory, with a test authority as the only root: valid, expired, not yet valid, wrong name, untrusted, missing intermediate, IP addresses, wildcards, a weak key, a tampered record, garbage, an input flood, and the same verdict from a Validating handshake and `VerifyServerCertificate` |
+| JSON API | `Remote.cpp` (`/remote/api/v1/`) | `test-resources`: status, a session needed, library folders added, shared, listed and removed by native and by `Z:\` paths, refused folders, files, settings by section, path settings, numbers, the read-only Remote section, a missing torrent, `Remote.LocalOnly` |
 | Resources | `tools/rc2res.py` generates the string table and the HTML, XSL, GZIP and PNG resources from `Shareaza.rc`; `engine/ResourcesLinux.cpp` | `test-resources`: strings with quotes and line breaks, overrides, log messages by string ID; HTML, XSL and GZIP resources byte for byte (CRLF, as a Windows checkout); `LoadRichHTML` status lines and fields; the web remote over a socket pair: the about and "please share" pages, the login page from the staged `Remote` folder, a login with a non-ASCII password, a session cookie, the images and style sheets, logging out |
 | The whole engine | every `shareaza/*.cpp` except the Windows-only files in `engine/windows-only.txt`, and `engine/*.cpp` | Links with no missing symbols. `shareaza-daemon` starts, runs and stops cleanly, and a second start reads back what the first saved |
 
@@ -77,7 +78,7 @@ All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
 - **Discovery services:** queried over HTTP through libcurl.
 - **TLS:** an HTTPS download (`https://www.gnu.org/licenses/gpl-3.0.txt`) completes through `CTlsClient`, with the certificate verified against the system roots. The file matches curl's byte for byte.
 - **Web remote:** login, network, search, downloads and uploads pages, adding a download.
-- **Shareaza-Qt:** with its templates (`engine/make-templates.py`) as the data folder's `Remote`, the GUI logs in and polls the search and network pages without errors. Its Library tab needs the JSON API from the `remote-json-api` branch, which this branch does not have.
+- **Shareaza-Qt:** with its templates (`engine/make-templates.py`) as the data folder's `Remote`, the GUI logs in and polls the search and network pages without errors.
 - **Shutdown:** SIGTERM saves everything and stops cleanly. LeakSanitizer finds nothing.
 - **Not exercised:** BitTorrent transfers and the DHT (no torrent was added), uploads to other peers, and inbound connections (firewalled).
 
@@ -87,6 +88,14 @@ What the runs found, all fixed:
 - The search results' client and country columns read freed memory (see the CString decision).
 - `GetRandomNum< INT_PTR >`, used to pick G2 hubs, divided by zero: the Linux build had no specialisation for 64-bit `long`.
 - `General.Path`, the read-only data folder, was saved by the first run and then ignored `SHAREAZA_DATA_DIR`. Linux now sets it on every start.
+
+## The JSON API (Shareaza-Qt)
+
+The `remote-json-api` branch is merged: `/remote/api/v1/` (status, library folders and files, settings, torrent/open) and `Remote.LocalOnly`. On Linux:
+
+- Paths in requests and replies are native (`/home/me/Music`), for folders, files, the download folders and the path settings (`…Path`). `status` says `"platform":"linux"`.
+- A Wine-style `Z:\home\me\Music`, which a client written for Shareaza under Wine sends, is accepted too.
+- Shareaza-Qt switches to native paths when `status` says `linux` (`EngineClient::setNativePaths`). Its `engine/test-api.py` passes all 27 checks against `shareaza-daemon`, including a torrent, with every network disabled.
 
 ## Layout
 
@@ -188,6 +197,6 @@ Portability (Linux only, not Windows bugs):
 
 All 151 engine files compile and the engine links. What is left:
 
-1. **On the network:** BitTorrent transfers, the DHT and uploads are not exercised yet (see above), and Shareaza-Qt's Library tab needs the `remote-json-api` branch merged.
+1. **On the network:** BitTorrent transfers, the DHT and uploads are not exercised yet (see above).
 2. **Metadata plugins (COM):** to be replaced by native libraries later. Until then, the built-in extractors still run, and nothing decodes images (no thumbnails or previews).
 3. **Smaller gaps:** translated strings (`Languages/`), GeoIP country lookups, opening files from the web remote, and a Linux update check.
