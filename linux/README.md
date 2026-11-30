@@ -96,6 +96,7 @@ The `remote-json-api` branch is merged: `/remote/api/v1/` (status, library folde
 - Paths in requests and replies are native (`/home/me/Music`), for folders, files, the download folders and the path settings (`…Path`). `status` says `"platform":"linux"`.
 - A Wine-style `Z:\home\me\Music`, which a client written for Shareaza under Wine sends, is accepted too.
 - Shareaza-Qt switches to native paths when `status` says `linux` (`EngineClient::setNativePaths`). Its `engine/test-api.py` passes all 27 checks against `shareaza-daemon`, including a torrent, with every network disabled.
+- Shareaza-Qt installs and runs this engine itself: `engine/install-native.sh <this checkout>` builds `shareaza-daemon`, installs it with its data and Shareaza-Qt's templates, and configures both (`kind=native` in its `engine.ini`). The launcher then starts the daemon, and stops it with SIGTERM when the GUI closes.
 
 ## Layout
 
