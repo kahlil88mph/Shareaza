@@ -188,6 +188,8 @@ template <> __int8 GetRandomNum<__int8>(const __int8& min, const __int8& max);
 template <> __int16 GetRandomNum<__int16>(const __int16& min, const __int16& max);
 template <> __int32 GetRandomNum<__int32>(const __int32& min, const __int32& max);
 template <> __int64 GetRandomNum<__int64>(const __int64& min, const __int64& max);
+// long is 64-bit and not __int64 (long long) here: INT_PTR, used to pick hubs
+template <> long GetRandomNum<long>(const long& min, const long& max);
 
 struct CompareNums
 {

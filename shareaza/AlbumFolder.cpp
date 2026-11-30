@@ -108,9 +108,12 @@ CAlbumFolder* CAlbumFolder::AddFolder(LPCTSTR pszSchemaURI, LPCTSTR pszName, BOO
 {
 	ASSUME_LOCK( Library.m_pSection );
 
+	// GetContainedURI returns a copy: keep it alive while pszSchemaURI points into it
+	CString strContainedURI;
 	if ( pszSchemaURI == NULL && m_pSchema != NULL )
 	{
-		pszSchemaURI = m_pSchema->GetContainedURI( CSchema::stFolder );
+		strContainedURI = m_pSchema->GetContainedURI( CSchema::stFolder );
+		pszSchemaURI = strContainedURI;
 	}
 
 	if ( pszSchemaURI == NULL ) pszSchemaURI = CSchema::uriFolder;

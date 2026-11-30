@@ -300,6 +300,11 @@ template <> __int64 GetRandomNum<__int64>(const __int64& min, const __int64& max
 {
 	return (__int64)( GetRandomNum< unsigned __int64 >( (unsigned __int64)min - (unsigned __int64)LLONG_MIN, (unsigned __int64)max - (unsigned __int64)LLONG_MIN ) + (unsigned __int64)LLONG_MIN );
 }
+template <> long GetRandomNum<long>(const long& min, const long& max)
+{
+	static_assert( sizeof( long ) == sizeof( __int64 ), "LP64" );
+	return (long)GetRandomNum< __int64 >( min, max );
+}
 
 // ---------------------------------------------------------------------------
 // Profile functions. WriteProfileString with a NULL value deletes the entry,

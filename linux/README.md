@@ -68,6 +68,26 @@ linux/tools/tls-local-test.sh
 All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
 (with `-fno-sanitize=alignment`; see below).
 
+## On the real networks
+
+`shareaza-daemon --connect`, the sanitizer build, with a throwaway profile (nothing shared, UPnP off) on 2026-11-29/30:
+
+- **Gnutella2:** connects to hubs (23 hub sessions over four runs), searches return hits.
+- **eDonkey:** logs in to servers (5 sessions; a low ID, as expected behind NAT without a forwarded port) and sends searches.
+- **Discovery services:** queried over HTTP through libcurl.
+- **TLS:** an HTTPS download (`https://www.gnu.org/licenses/gpl-3.0.txt`) completes through `CTlsClient`, with the certificate verified against the system roots. The file matches curl's byte for byte.
+- **Web remote:** login, network, search, downloads and uploads pages, adding a download.
+- **Shareaza-Qt:** with its templates (`engine/make-templates.py`) as the data folder's `Remote`, the GUI logs in and polls the search and network pages without errors. Its Library tab needs the JSON API from the `remote-json-api` branch, which this branch does not have.
+- **Shutdown:** SIGTERM saves everything and stops cleanly. LeakSanitizer finds nothing.
+- **Not exercised:** BitTorrent transfers and the DHT (no torrent was added), uploads to other peers, and inbound connections (firewalled).
+
+What the runs found, all fixed:
+
+- Searches without a schema (the remote's) crashed in `CQuerySearch::ToEDPacket` (see the NULL `this` decision).
+- The search results' client and country columns read freed memory (see the CString decision).
+- `GetRandomNum< INT_PTR >`, used to pick G2 hubs, divided by zero: the Linux build had no specialisation for 64-bit `long`.
+- `General.Path`, the read-only data folder, was saved by the first run and then ignored `SHAREAZA_DATA_DIR`. Linux now sets it on every start.
+
 ## Layout
 
 - `compat/include/windows.h`, `winsock2.h`, `tchar.h`, `intrin.h`: Win32 types with Windows widths, plus time, memory, code pages and `printf` semantics.
@@ -119,6 +139,8 @@ All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
 - **Interface messages:** `PostMainWndMessage` has no window to post to. With no hook installed (`theApp.m_fnPostMessage`), it frees heap payloads (a `new CString`, a `new CShareazaURL`, a path array) rather than leaking them.
 - **Folder IDs:** shared folders keep their GUID in the extended attribute `user.shareaza.guid`. On Windows it's the NTFS stream `folder:Shareaza.GUID`.
 - **Change notifications:** these use inotify, with a watch on every folder in the tree and on each new folder as it appears.
+- **NULL `this`:** the engine calls members through NULL pointers that test `this == NULL` (`CXMLElement`, `CPacket`, `CBENode`, the transfers), which MSVC keeps. Clang folds those tests away when optimising, so the engine is built with `-fno-delete-null-pointer-checks`. UBSan still reports each such call.
+- **CString to a pointer:** MSVC resolves `cond ? str : _T("")` to a pointer, while Clang makes a temporary CString and the pointer dangles. CString's conversion is marked `[[clang::lifetimebound]]`, so Clang warns at each such spot; the three it found are fixed with an explicit `(LPCTSTR)` or a local copy.
 - **CString through varargs:** MSVC accepts a CString passed straight to `Format`/`Message` because its CString is a single pointer. Clang rejects it, so each one found becomes `(LPCTSTR)str`, which is also correct on Windows.
 - **Sockets:** the engine's network threads sleep on a wakeup event and poll their sockets; Winsock sets the event when a selected socket has news (`WSAEventSelect`) and records what happened for `WSAEnumNetworkEvents`. One watcher thread does this with edge-triggered epoll: a new connection, data, room to write, a finished connect (with its error) and a hang-up become `FD_ACCEPT`, `FD_READ`, `FD_WRITE`, `FD_CONNECT` and `FD_CLOSE`. A connect started before its socket is selected still reports `FD_CONNECT`, and a closed descriptor's events never reach the socket that reuses its number. `WSAAccept` accepts, then asks the condition; a rejected caller is reset. `send` never raises SIGPIPE.
 - **Name resolution:** `WSAAsyncGetHostByName` resolves on a worker thread and writes a `HOSTENT` into the caller's buffer, then "posts" `WM_WINSOCK`. `CNetwork` takes those messages itself on Linux. A cancelled request never touches the buffer again.
@@ -152,6 +174,10 @@ All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
 - `Remote/*/commonHeader.htm` (all but the English pages): the banner is `./header_1.png`, which resolves to `/remote/header_1.png`, and the remote serves it only at `/header_1.png`.
 - The web remote's images (`/remote/images/`) need a session cookie, and the login page links to its style sheet there, so the login page has no styles.
 
+- `QuerySearch.cpp` `ToEDPacket` calls `m_pSchema->GetIndexedWords( m_pXML->GetFirstElement() )` with both NULL for a search without a schema; it works only through the `this == NULL` tests.
+- `AlbumFolder.cpp` `AddFolder` kept a pointer into the `CString` that `GetContainedURI` returns. On Windows the copy shares its buffer with the schema's string, so it happens to stay valid.
+- At debug log level, the web remote's login request is logged with the password in it.
+
 Portability (Linux only, not Windows bugs):
 
 - `Remote.cpp`: the login hashed the password's `TCHAR` bytes, UTF-32 on Linux, so a `Remote.Password` set on Windows or by the settings page never matched. Fixed: Linux hashes the UTF-16 text (`_WIN32`-guarded).
@@ -162,6 +188,6 @@ Portability (Linux only, not Windows bugs):
 
 All 151 engine files compile and the engine links. What is left:
 
-1. **On the network:** run the daemon against the real networks and drive it from Shareaza-Qt through the web remote. So far the network layer is tested over loopback only.
+1. **On the network:** BitTorrent transfers, the DHT and uploads are not exercised yet (see above), and Shareaza-Qt's Library tab needs the `remote-json-api` branch merged.
 2. **Metadata plugins (COM):** to be replaced by native libraries later. Until then, the built-in extractors still run, and nothing decodes images (no thumbnails or previews).
 3. **Smaller gaps:** translated strings (`Languages/`), GeoIP country lookups, opening files from the web remote, and a Linux update check.

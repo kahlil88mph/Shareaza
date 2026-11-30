@@ -641,6 +641,12 @@ void CSettings::Load()
 	}
 
 	// Set default program and user paths
+#ifndef _WIN32
+	// Linux: the read-only data folder is $SHAREAZA_DATA_DIR, else the
+	// program's folder, on every start; a saved one goes stale when the
+	// program moves (Windows keeps the path its installer recorded).
+	General.Path = theApp.GetProgramFilesFolder();
+#endif
 	if ( General.Path.IsEmpty() || ! PathFileExists( General.Path ) )
 	{
 #ifdef _WIN32
@@ -653,9 +659,6 @@ void CSettings::Load()
 				General.Path = theApp.m_strBinaryPath.Left( theApp.m_strBinaryPath.ReverseFind( '\\' ) );
 			}
 		}
-#else
-		// The read-only data folder itself ($SHAREAZA_DATA_DIR, else the program's folder)
-		General.Path = theApp.GetProgramFilesFolder();
 #endif
 	}
 

@@ -75,6 +75,16 @@ int main()
 	Settings.Load();
 	CHECK( Settings.Library.TigerHeight == 64 );
 
+	// The data folder follows SHAREAZA_DATA_DIR on every start, whatever the
+	// file says (a saved one goes stale when the program moves)
+	const std::string sData = sHome + "/data";
+	mkdir( sData.c_str(), 0700 );
+	CRegistry::SetString( L"", L"Path", compat::ToEnginePath( ( sHome + "/Done" ).c_str() ) );
+	setenv( "SHAREAZA_DATA_DIR", sData.c_str(), 1 );
+	Settings.Load();
+	CHECK( compat::ToNativePath( Settings.General.Path ) == sData );
+	unsetenv( "SHAREAZA_DATA_DIR" );
+
 	// Folder GUIDs live in an extended attribute (when the filesystem has them)
 	Hashes::Guid oGUID, oBack;
 	CoCreateGuid( reinterpret_cast< GUID* >( &*oGUID.begin() ) );

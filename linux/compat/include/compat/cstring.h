@@ -120,7 +120,9 @@ public:
 		return ::SysAllocStringLen( w.GetString(), (UINT)w.GetLength() );
 	}
 	const Ch* GetString() const { return m_s.c_str(); }
-	operator const Ch*() const { return m_s.c_str(); }
+	// lifetimebound: Clang warns when a pointer into a temporary CString escapes
+	// (MSVC resolves "cond ? str : _T(\"\")" to a pointer; Clang makes a temporary).
+	operator const Ch*() const [[clang::lifetimebound]] { return m_s.c_str(); }
 	Ch GetAt(int i) const { return m_s[ (size_t)i ]; }
 	Ch operator[](int i) const { return m_s[ (size_t)i ]; }
 	void SetAt(int i, Ch c) { m_s[ (size_t)i ] = c; }

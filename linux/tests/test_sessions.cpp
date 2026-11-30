@@ -14,6 +14,8 @@
 #include "BrowseSessions.h"
 #include "PrivateChats.h"
 #include "SearchSessions.h"
+#include "EDPacket.h"
+#include "VendorCache.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -55,6 +57,8 @@ static void TestSearch()
 
 	// Hits for this search land in it; hits for another do not
 	CQueryHit* pHits = MakeHit( pQuery->m_oGUID, _T("ubuntu 24.04 desktop amd64.iso"), 6114656256ull, 1 );
+	pHits->m_pVendor = VendorCache.Lookup( _T("GTKG") );
+	pHits->m_sCountry = _T("FR");
 	pHits->m_pNext = MakeHit( pQuery->m_oGUID, _T("ubuntu iso mirror.iso"), 4700000000ull, 2 );
 	CHECK( SearchSessions.OnQueryHits( pHits ) );
 	Hashes::Guid oOther;
@@ -66,6 +70,18 @@ static void TestSearch()
 	{
 		CLockedMatchList pMatches( pSession->GetMatches() );
 		CHECK( pMatches->m_nFiles == 2 );
+		// The web remote's client and country columns: pointers into the hit,
+		// never into a temporary (ASan reports a use after free)
+		bool bFound = false;
+		for ( DWORD i = 0; i < pMatches->m_nFiles; ++i )
+			if ( CMatchFile* pFile = pMatches->m_pFiles[ i ] )
+				if ( pFile->m_sName.Find( _T("24.04") ) >= 0 )
+				{
+					bFound = true;
+					CHECK( CString( pFile->GetBestVendorName() ) == _T("Gtk-Gnutella") );
+					CHECK( CString( pFile->GetBestCountry() ) == _T("FR") );
+				}
+		CHECK( bFound );
 	}
 	CHECK( pSession->GetModified() != 0 );
 	pHits->Delete();
@@ -106,6 +122,22 @@ static void TestSearch()
 	}
 	CHECK( SearchSessions.Close( nLoadedID ) );
 	CHECK( SearchSessions.GetCount() == 0 );
+
+	// The remote's searches have no schema and no metadata: an eDonkey
+	// packet is still made (ToEDPacket calls through the NULL m_pXML, whose
+	// this == NULL check must survive optimisation)
+	{
+		CQuerySearchPtr pPlain( new CQuerySearch() );
+		pPlain->m_sSearch = _T("ubuntu desktop iso");
+		CHECK( pPlain->CheckValid( false ) );
+		CHECK( pPlain->m_pSchema == NULL && pPlain->m_pXML == NULL );
+		CEDPacket* pPacket = pPlain->ToEDPacket( FALSE, 0 );
+		CHECK( pPacket != NULL );
+		if ( pPacket ) pPacket->Release();
+		pPacket = pPlain->ToEDPacket( TRUE, 0xFFFFFFFF );
+		CHECK( pPacket != NULL );
+		if ( pPacket ) pPacket->Release();
+	}
 
 	// A search with nothing to look for opens no session
 	CQuerySearch* pEmpty = new CQuerySearch();
@@ -204,6 +236,7 @@ int main()
 	Settings.Load();
 	theApp.m_bClosing = true;		// CNetwork::Connect stays offline
 	CHECK( SchemaCache.Load() >= 46 );	// SHAREAZA_DATA_DIR: the source tree
+	VendorCache.Load();
 
 	TestSearch();
 	TestBrowse();

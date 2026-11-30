@@ -126,7 +126,11 @@ endif()
 target_compile_options(shareaza-engine PUBLIC -fdelayed-template-parsing -fms-extensions
 	-Wno-deprecated-declarations -Wno-microsoft -Wno-invalid-token-paste -Wno-writable-strings
 	-Wno-invalid-offsetof	# MFC's interface maps use offsetof on non-standard-layout classes, as on Windows
-	-fno-operator-names)	# and, or, xor are names, as for MSVC (dht.c has a variable named xor)
+	-fno-operator-names	# and, or, xor are names, as for MSVC (dht.c has a variable named xor)
+	# The engine calls members through NULL pointers that check this == NULL
+	# (CXMLElement, CPacket, CBENode, the transfers...), which MSVC keeps.
+	# Clang folds those checks away at -O1 and above unless told not to.
+	-fno-delete-null-pointer-checks)
 target_link_libraries(shareaza-engine PUBLIC hashlib shareaza-compat miniupnpc ZLIB::ZLIB BZip2::BZip2
 	CURL::libcurl PkgConfig::SQLITE3 OpenSSL::SSL OpenSSL::Crypto)
 

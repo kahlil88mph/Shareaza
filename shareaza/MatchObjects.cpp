@@ -2275,12 +2275,12 @@ IN_ADDR CMatchFile::GetBestAddress() const
 
 LPCTSTR CMatchFile::GetBestVendorName() const
 {
-	return ( ( m_pBest && m_pBest->m_pVendor) ? m_pBest->m_pVendor->m_sName : _T("") );
+	return ( ( m_pBest && m_pBest->m_pVendor) ? (LPCTSTR)m_pBest->m_pVendor->m_sName : _T("") );
 }
 
 LPCTSTR CMatchFile::GetBestCountry() const
 {
-	return ( m_pBest ? m_pBest->m_sCountry : _T("") );
+	return ( m_pBest ? (LPCTSTR)m_pBest->m_sCountry : _T("") );
 }
 
 CSchemaPtr CMatchFile::GetBestSchema() const
