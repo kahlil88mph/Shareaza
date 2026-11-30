@@ -22,9 +22,11 @@
 #pragma once
 
 #ifndef _WIN32
-// Linux (linux/engine/ImageFile.cpp): the Windows build decodes images
-// through image plugins, which Linux does not have. The class keeps its
-// interface and its archive format; loading reports failure.
+// Linux (linux/engine/ImageFile.cpp): the same class without the GDI parts,
+// decoding and encoding through native libraries (linux/media) where the
+// Windows build goes through ImageServices to the image plugins.
+namespace media { struct Image; }
+
 class CImageFile
 {
 public:
@@ -58,6 +60,9 @@ public:
 
 protected:
 	void	Clear();
+	BOOL	MonoToRGB();
+	BOOL	AlphaToRGB(COLORREF crBack);
+	BOOL	Take(media::Image& image, BOOL bScanOnly);
 
 private:
 	CImageFile(const CImageFile&);

@@ -521,11 +521,8 @@ bool CLibraryBuilderInternals::ExtractProperties(DWORD nIndex, const CString& st
 }
 #else
 // Windows asks the shell's property system (IPropertyStore) about any file
-// type it has a handler for. Linux has no common equivalent.
-bool CLibraryBuilderInternals::ExtractProperties(DWORD /*nIndex*/, const CString& /*strPath*/)
-{
-	return false;
-}
+// type it has a handler for. Linux: linux/engine/MetadataLinux.cpp reads
+// pictures, audio and video through native libraries instead.
 #endif // _WIN32
 
 //////////////////////////////////////////////////////////////////////

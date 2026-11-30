@@ -112,6 +112,17 @@ add_custom_command(
 	COMMENT "Generating the resources from Shareaza.rc")
 list(APPEND ENGINE_SOURCES ${OM_DIR}/Resources.cpp)
 
+# Images, audio, video and archives from native libraries (linux/media), for
+# what the Windows build's image and metadata plugins do. Plain C++, kept
+# apart from the compatibility layer's headers.
+pkg_check_modules(MEDIA REQUIRED IMPORTED_TARGET libjpeg libpng libwebp libtiff-4
+	libavformat libavcodec libavutil libswscale libarchive)
+find_package(GIF REQUIRED)
+file(GLOB MEDIA_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/media/*.cpp)
+add_library(shareaza-media STATIC ${MEDIA_SOURCES})
+target_compile_features(shareaza-media PUBLIC cxx_std_17)
+target_link_libraries(shareaza-media PUBLIC PkgConfig::MEDIA GIF::GIF)
+
 add_library(shareaza-engine STATIC ${ENGINE_SOURCES})
 target_include_directories(shareaza-engine PUBLIC ${OM_DIR})
 target_include_directories(shareaza-engine PUBLIC ${SHAREAZA_SRC}/shareaza)
@@ -132,7 +143,7 @@ target_compile_options(shareaza-engine PUBLIC -fdelayed-template-parsing -fms-ex
 	# Clang folds those checks away at -O1 and above unless told not to.
 	-fno-delete-null-pointer-checks)
 target_link_libraries(shareaza-engine PUBLIC hashlib shareaza-compat miniupnpc ZLIB::ZLIB BZip2::BZip2
-	CURL::libcurl PkgConfig::SQLITE3 OpenSSL::SSL OpenSSL::Crypto)
+	CURL::libcurl PkgConfig::SQLITE3 OpenSSL::SSL OpenSSL::Crypto shareaza-media)
 
 # --- the engine as a program ---------------------------------------------
 add_executable(shareaza-daemon daemon/main.cpp)
@@ -214,3 +225,16 @@ add_test(NAME tls-verify COMMAND test-tls)
 add_executable(test-hashlib tests/test_hashlib.cpp)
 target_link_libraries(test-hashlib PRIVATE hashlib)
 add_test(NAME hashlib COMMAND test-hashlib)
+
+# linux/media alone (image codecs, FFmpeg, libarchive), then the engine over
+# it (CImageFile, the library builder's metadata and thumbnails). Audio and
+# video samples come from the ffmpeg program; without it those are skipped.
+add_executable(test-media tests/test_media.cpp)
+target_link_libraries(test-media PRIVATE shareaza-media)
+add_test(NAME media COMMAND test-media)
+
+add_executable(test-metadata tests/test_metadata.cpp)
+target_link_libraries(test-metadata PRIVATE shareaza-engine)
+add_dependencies(test-metadata shareaza-data)
+add_test(NAME metadata COMMAND test-metadata)
+set_tests_properties(metadata PROPERTIES ENVIRONMENT "SHAREAZA_DATA_DIR=${CMAKE_CURRENT_BINARY_DIR}")

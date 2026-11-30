@@ -22,7 +22,12 @@ lookup), and the engine relies on that in hundreds of places. Clang's
 has no equivalent.
 
 Also needed: zlib, bzip2, libcurl, SQLite 3, OpenSSL 3.2 or later, libidn2
-(with pkg-config) and the Boost headers. `rhash`, if installed, is used to cross-check the hashes.
+(with pkg-config) and the Boost headers. For pictures, audio, video and archives
+(`media/`): libjpeg (libjpeg-turbo), libpng, giflib, libwebp, libtiff, FFmpeg
+(libavformat, libavcodec, libavutil, libswscale) and libarchive. On Arch:
+`pacman -S libjpeg-turbo libpng giflib libwebp libtiff ffmpeg libarchive`.
+`rhash`, if installed, is used to cross-check the hashes; the `ffmpeg` program,
+if installed, makes the audio and video samples for the media tests.
 
 The build makes `shareaza-daemon`, the engine without windows. It runs until
 Ctrl+C, SIGTERM or SIGHUP, then saves and stops:
@@ -64,6 +69,9 @@ linux/tools/tls-local-test.sh
 | TLS | `engine/TlsLinux.cpp` (OpenSSL), with the shared `TlsVerify.cpp` | `tls-test`: Windows' own TlsTest suite, its offline tests in ctest and its local-server tests (`tools/tls-local-test.sh`: large bodies over IPv6, one-byte dribbles, abrupt close, close_notify, records split on send, a client certificate request, refusing before Accept, TLS 1.2 renegotiation refused, TLS 1.3 KeyUpdate). `test-tls`: a client against an OpenSSL server in memory, with a test authority as the only root: valid, expired, not yet valid, wrong name, untrusted, missing intermediate, IP addresses, wildcards, a weak key, a tampered record, garbage, an input flood, and the same verdict from a Validating handshake and `VerifyServerCertificate` |
 | JSON API | `Remote.cpp` (`/remote/api/v1/`) | `test-resources`: status, a session needed, library folders added, shared, listed and removed by native and by `Z:\` paths, refused folders, files, settings by section, path settings, numbers, the read-only Remote section, a missing torrent, `Remote.LocalOnly` |
 | Resources | `tools/rc2res.py` generates the string table and the HTML, XSL, GZIP and PNG resources from `Shareaza.rc`; `engine/ResourcesLinux.cpp` | `test-resources`: strings with quotes and line breaks, overrides, log messages by string ID; HTML, XSL and GZIP resources byte for byte (CRLF, as a Windows checkout); `LoadRichHTML` status lines and fields; the web remote over a socket pair: the about and "please share" pages, the login page from the staged `Remote` folder, a login with a non-ASCII password, a session cookie, the images and style sheets, logging out |
+| Pictures | `media/MediaImage.cpp` (JPEG, PNG, GIF, BMP, WebP, TIFF), `engine/ImageFile.cpp` | `test-media`: each format both ways where there is an encoder, hand-made BMP (1, 8, 16, 24 and 32 bits, bit fields, top-down) and GIF (frame offsets, transparency) files, truncated JPEG with and without `bPartialOk`, size limits; every format cut at 400 lengths and with bytes flipped at random. `test-metadata`: `CImageFile` loading, scanning, `EnsureRGB`, `FitTo`, `Resample`, saving to memory and files |
+| Audio and video | `media/MediaAV.cpp` (FFmpeg) | `test-media`, with samples from the `ffmpeg` program: MP3 tags and cover art, Ogg Opus stream tags, FLAC, an XVID AVI (FourCC, frame rate, length, a frame), H.264 in Matroska, files that are not media |
+| Archives and documents | `media/MediaArchive.cpp` (libarchive), `engine/MetadataLinux.cpp` | `test-media`: ZIP, 7-Zip and tar.gz listings, encrypted ZIP entries, the 128-character lists, damaged and fake archives, ZIP members. `test-metadata`: the library builder on a real library folder (pictures, MP3, AVI, ZIP, `.docx`, `.odt`, a fake ZIP, text): metadata through the schemas, thumbnails through the thumbnail cache (SQLite), names that are not ASCII |
 | The whole engine | every `shareaza/*.cpp` except the Windows-only files in `engine/windows-only.txt`, and `engine/*.cpp` | Links with no missing symbols. `shareaza-daemon` starts, runs and stops cleanly, and a second start reads back what the first saved |
 
 All tests also pass under AddressSanitizer and UndefinedBehaviorSanitizer
@@ -118,7 +126,10 @@ The `remote-json-api` branch is merged: `/remote/api/v1/` (status, library folde
 - `tools/idl2h.py`: generates `ShareazaOM.h` and the IIDs from `shareaza/Shareaza.idl` at build time (MIDL does this on Windows).
 - `tools/syntax-check.py`: compiles every engine file against the layer and reports what stops the rest.
 - `tools/guard.py`: wraps Windows-interface code in an upstream file in `#ifdef _WIN32`, the same way every time.
-- `engine/ShellIcons.cpp`, `engine/ImageFile.cpp`: Linux versions of two interface classes that also carry engine data. `ShellIcons` provides MIME types, from the freedesktop MIME database. `CImageFile` keeps the archive format but has no image decoders.
+- `engine/ShellIcons.cpp`: the Linux version of an interface class that also carries engine data: MIME types, from the freedesktop MIME database.
+- `media/`: pictures, audio, video and archives through native libraries, in plain C++ that never sees the compatibility layer (see Decisions).
+- `engine/ImageFile.cpp`: `CImageFile` over `media/`, with Windows' own resampling and colour code and the same archive format.
+- `engine/MetadataLinux.cpp`: the library builder's `ExtractProperties` and `ExtractPluginMetadata` over `media/`.
 - `engine/SearchSessions.*`, `engine/BrowseSessions.*`, `engine/PrivateChats.*`: searches, host browses and private chats without windows (see Decisions).
 - `engine/ShareazaHostFiles.cpp`, `engine/ShareazaHostMessages.cpp`: the file helpers from `Shareaza.cpp` (`OnRename`, `DeleteFileEx` with the freedesktop Trash, delayed deletes) and `PostMainWndMessage`.
 - `engine/ShareazaHostRun.cpp`: starting, running and stopping the engine (the engine's part of `InitInstance`, the main window's timer and `ExitInstance`).
@@ -169,7 +180,16 @@ The `remote-json-api` branch is merged: `/remote/api/v1/` (status, library folde
   - the HTML, XSL and GZIP resources and the PNG images, and the main icon as the `.ico` the web remote serves as `/favicon.ico`. GZIP resources are made from the source files (Windows makes them with 7-Zip), so the engine's own code ungzips them. Text gets CRLF line ends, as a Windows checkout has: the first line of an HTML resource is the HTTP status line.
   - `LoadString` reads the table (strings set with `compat::SetResourceString` override it, as a skin's do); a string the table does not have is logged as `[message N]`. Translations from `Languages/` are not loaded: every string is English.
   - The `.rc` file is read as UTF-8, which is what it holds, though it declares code page 1252.
-- **COM:** objects work in process through their C++ interfaces, with MFC's interface maps reproduced. There is no COM runtime or type library, so late-bound `IDispatch::Invoke` returns `E_NOTIMPL`, `CoCreateInstance` fails, and there are no plugins. `OLECHAR` is `wchar_t`, so BSTRs are UTF-32; they never leave the process.
+- **COM:** objects work in process through their C++ interfaces, with MFC's interface maps reproduced. There is no COM runtime or type library, so late-bound `IDispatch::Invoke` returns `E_NOTIMPL`, `CoCreateInstance` fails, and there are no COM plugins (native libraries stand in for the image and metadata ones; see below). `OLECHAR` is `wchar_t`, so BSTRs are UTF-32; they never leave the process.
+
+- **Metadata and images without plugins:** Windows decodes pictures through ImageServices and COM image plugins, and reads metadata from its property system (`ExtractProperties`) and COM metadata plugins (`ExtractPluginMetadata`). Linux puts native libraries behind the same three places, so the rest of the engine (thumbnail cache, upload previews, eDonkey previews, chat CAPTCHAs, the library builder) is unchanged:
+  - *Pictures* (ImageServices, GFLImageServices): JPEG, PNG, GIF (the first frame), BMP, WebP and TIFF, recognised by their first bytes. Pictures over 100 megapixels are scanned but not decoded.
+  - *Audio and video pictures* (MediaImageServices): FFmpeg, the cover art if there is one, otherwise a frame a tenth of the way in.
+  - *Properties* (the Windows property store): picture size and colours; audio tags, length, bit rate, sample rate and channels; video size, codec (the FourCC in AVI, as Windows shows it; the codec name elsewhere), frame rate and length. The built-in extractors (ID3, APE, OGG, AVI...) still run after it and merge in, as on Windows.
+  - *Archives* (ZIPBuilder, 7ZipBuilder, RARBuilder): libarchive, listing ZIP, 7-Zip, RAR, tar, CAB, ISO and others the way the plugins do (files, folders, encryption, unpacked size). The ZIP comment is not read. A file that does not open as an archive gets no metadata but is not marked corrupt, where the plugins mark it.
+  - *Documents* (DocumentReader): Office Open XML (`docProps/core.xml`, `app.xml`) and OpenDocument (`meta.xml`) properties, with DocumentReader's format names. The old binary Office formats (`.doc`, `.xls`, `.ppt`, OLE property sets) are not read.
+  - Not ported: the media player, image viewer and visualisation plugins (they belong in the GUI), and the SWF, RatDVD, VirusTotal, ShortURL and search-export plugins.
+  - `media/` is plain C++ with no Windows types, so the libraries' headers never meet the compatibility layer's macros. The engine side (`engine/ImageFile.cpp`, `engine/MetadataLinux.cpp`) converts paths and strings.
 
 ## Pre-existing upstream bugs found (worth fixing for Windows too)
 
@@ -190,6 +210,7 @@ The `remote-json-api` branch is merged: `/remote/api/v1/` (status, library folde
 
 Portability (Linux only, not Windows bugs):
 
+- `SQLite.cpp` passed `CString` to SQLite's UTF-16 functions (`sqlite3_open16`, `prepare16`, `bind_text16`...). With 4-byte `wchar_t` the thumbnail cache opened a file named `\` in the current folder and every statement failed, so no thumbnail was ever stored. Fixed: Linux goes through SQLite's UTF-8 functions (`_WIN32`-guarded); the database itself is the same.
 - `Remote.cpp`: the login hashed the password's `TCHAR` bytes, UTF-32 on Linux, so a `Remote.Password` set on Windows or by the settings page never matched. Fixed: Linux hashes the UTF-16 text (`_WIN32`-guarded).
 - `DCClients.cpp` `CreateGUID` hashes a nick's `TCHAR` bytes, so a DC user's GUID differs between the two builds. It stays within the process.
 - `EDPacket.cpp` reads an ED2K blob tag into a wide string sized for 2-byte characters. With 4-byte ones it fills the terminator slot; no bytes are lost, as `ReleaseBuffer` rewrites it, but the value means something else.
@@ -198,6 +219,6 @@ Portability (Linux only, not Windows bugs):
 
 All 151 engine files compile and the engine links. What is left:
 
-1. **On the network:** BitTorrent transfers, the DHT and uploads are not exercised yet (see above).
-2. **Metadata plugins (COM):** to be replaced by native libraries later. Until then, the built-in extractors still run, and nothing decodes images (no thumbnails or previews).
+1. **On the network:** BitTorrent transfers, the DHT and uploads (including preview requests from other peers) are not exercised yet (see above).
+2. **Metadata:** the old binary Office formats, ZIP comments, and marking damaged archives as corrupt (see the metadata decision).
 3. **Smaller gaps:** translated strings (`Languages/`), GeoIP country lookups, opening files from the web remote, and a Linux update check.

@@ -105,8 +105,5 @@ bool CLibraryBuilderPlugins::ExtractPluginMetadata(DWORD nIndex, const CString& 
 	return false;
 }
 #else
-bool CLibraryBuilderPlugins::ExtractPluginMetadata(DWORD /*nIndex*/, const CString& /*strPath*/)
-{
-	return false;	// Linux: no metadata plugins (the built-in extractors still run)
-}
+// Linux: linux/engine/MetadataLinux.cpp, through native libraries
 #endif // _WIN32

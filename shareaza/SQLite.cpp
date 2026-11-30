@@ -24,6 +24,9 @@
 #include "../sqlite3/sqlite3.h"
 #else
 #include <sqlite3.h>	// the system SQLite (the bundled copy is far older)
+#include "Strings.h"
+// Linux: wchar_t is 32 bits there, so SQLite's UTF-16 functions cannot take
+// CString; these go through UTF-8 instead (the database itself is the same).
 #endif
 #include "SQLite.h"
 
@@ -46,7 +49,11 @@ CDatabase::CDatabase(LPCTSTR szDatabase)
 {
 	sqlite3_enable_shared_cache( 1 );
 
+#ifdef _WIN32
 	if ( sqlite3_open16( szDatabase, &m_db ) == SQLITE_OK )
+#else
+	if ( sqlite3_open( compat::ToNativePath( szDatabase ).c_str(), &m_db ) == SQLITE_OK )
+#endif
 	{
 		sqlite3_busy_timeout( m_db, 100 ); // 0.1 s
 	}
@@ -72,7 +79,11 @@ CDatabase::operator bool() const throw()
 
 CString CDatabase::GetLastErrorMessage() const
 {
+#ifdef _WIN32
 	return ( m_db ? CString( (LPCWSTR)sqlite3_errmsg16( m_db ) ) : CString() );
+#else
+	return ( m_db ? CString( UTF8Decode( CStringA( sqlite3_errmsg( m_db ) ) ) ) : CString() );
+#endif
 }
 
 bool CDatabase::IsBusy() const throw()
@@ -126,14 +137,24 @@ bool CDatabase::PrepareHelper()
 
 	for ( ; ; )
 	{
+#ifdef _WIN32
 		LPCWSTR pszTail = NULL;
 		CT2CW szQueryW( m_sQuery );
 		switch( sqlite3_prepare16_v2( m_db, (LPCVOID)(LPCWSTR)szQueryW,
 			-1, &m_st, (LPCVOID*)&pszTail ) )
+#else
+		LPCSTR pszTail = NULL;
+		const CStringA strQuery = UTF8Encode( m_sQuery );
+		switch( sqlite3_prepare_v2( m_db, strQuery, -1, &m_st, &pszTail ) )
+#endif
 		{
 		case SQLITE_OK:
 			if ( pszTail && *pszTail )
+#ifdef _WIN32
 				m_sQuery = pszTail;
+#else
+				m_sQuery = UTF8Decode( CStringA( pszTail ) );
+#endif
 			else
 				m_sQuery.Empty();
 
@@ -201,7 +222,11 @@ bool CDatabase::Step()
 	int count = sqlite3_data_count( m_st );
 	for ( int i = 0; i < count; i++ )
 	{
+#ifdef _WIN32
 		m_raw.SetAt( (LPCTSTR)CW2CT( (LPCWSTR)sqlite3_column_name16( m_st, i ) ), i );
+#else
+		m_raw.SetAt( UTF8Decode( CStringA( sqlite3_column_name( m_st, i ) ) ), i );
+#endif
 	}
 	return true;
 }
@@ -260,7 +285,11 @@ CString CDatabase::GetString(LPCTSTR pszName) const
 	int column = GetColumn( pszName );
 	if ( column != -1 )
 	{
+#ifdef _WIN32
 		return CString( (LPCWSTR)sqlite3_column_text16( m_st, column ) );
+#else
+		return UTF8Decode( CStringA( (LPCSTR)sqlite3_column_text( m_st, column ) ) );
+#endif
 	}
 	return CString();
 }
@@ -296,9 +325,14 @@ bool CDatabase::Bind(int nIndex, double dData)
 
 bool CDatabase::Bind(int nIndex, LPCTSTR szData)
 {
+#ifdef _WIN32
 	CT2CW szDataW( szData );
 	return m_st && sqlite3_bind_text16( m_st, nIndex, (LPVOID)(LPCWSTR)szDataW,
 		lstrlenW( (LPCWSTR)szDataW ) * sizeof( WCHAR ), SQLITE_STATIC ) == SQLITE_OK;
+#else
+	const CStringA strData = UTF8Encode( CString( szData ) );
+	return m_st && sqlite3_bind_text( m_st, nIndex, strData, strData.GetLength(), SQLITE_TRANSIENT ) == SQLITE_OK;
+#endif
 }
 
 bool CDatabase::Bind(int nIndex, LPCVOID pData, int nLength)
