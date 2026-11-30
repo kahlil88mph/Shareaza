@@ -104,9 +104,12 @@ private:
 
 	std::string Path() const
 	{
-		if ( const char* p = getenv( "SHAREAZA_CONFIG" ) ) return p;
+		// An empty variable counts as unset (the XDG base directory rules)
+		const char* p = getenv( "SHAREAZA_CONFIG" );
+		if ( p && *p ) return p;
 		std::string sDir;
-		if ( const char* x = getenv( "XDG_CONFIG_HOME" ) ) sDir = x;
+		const char* x = getenv( "XDG_CONFIG_HOME" );
+		if ( x && *x ) sDir = x;
 		else sDir = std::string( getenv( "HOME" ) ? getenv( "HOME" ) : "." ) + "/.config";
 		return sDir + "/shareaza/Shareaza.ini";
 	}

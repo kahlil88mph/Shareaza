@@ -32,7 +32,8 @@ int main()
 	if ( ! mkdtemp( szDir ) ) return 2;
 	const std::string sHome( szDir );
 	setenv( "HOME", szDir, 1 );
-	unsetenv( "XDG_CONFIG_HOME" ); unsetenv( "XDG_DATA_HOME" ); unsetenv( "XDG_DOWNLOAD_DIR" ); unsetenv( "SHAREAZA_CONFIG" );
+	// Empty counts as unset (as a launcher passing XDG_CONFIG_HOME= does): ~/.config
+	setenv( "XDG_CONFIG_HOME", "", 1 ); unsetenv( "XDG_DATA_HOME" ); unsetenv( "XDG_DOWNLOAD_DIR" ); setenv( "SHAREAZA_CONFIG", "", 1 );
 	theApp.m_fnLog = []( WORD, const CString& ) {};
 
 	// First run: defaults, and the folders Settings creates
